@@ -1,8 +1,28 @@
 # rm_vision
 
-**本队主仓库：[xkddyl/rm_vision_mpc](https://github.com/xkddyl/rm_vision_mpc)。以后源码改动与版本交接以这里为准。** 队员可直接Clone或使用Code → Download ZIP获取完整上位机源码；分支协作见 [CONTRIBUTING](CONTRIBUTING.md)。
+> **内部资料，仅限战队成员和授权维护人员使用。** 本项目包含内部模型、标定参数和海康 SDK 文件，不得上传公开仓库、公开 Release、公开网盘或第三方平台。
 
-**队员编译固定交付版本：** [完整源码ZIP发布页](https://github.com/xkddyl/rm_vision_mpc/releases/tag/v2026.11.27-source.1) · [从下载到编译的说明](TEAM_BUILD.md)。请按发布标签取得配套源码，避免使用不同分支拼接文件。
+| 项目 | 当前值 |
+|---|---|
+| 文档版本 | `v2026.11.30-internal.1` |
+| 发布通道 | `team-internal` |
+| 流通范围 | 战队内部 |
+| 发布状态 | 内部候选；软件构建与主机回归通过，Ubuntu 部署和实车闭环待验收 |
+
+版本规则见 [VERSION.md](VERSION.md)，变更内容见 [CHANGELOG.md](CHANGELOG.md)，内部发布和校验步骤见 [内部发布流程](docs/internal-release.md)。队员编译固定交付版本时，应使用 [TEAM_BUILD.md](TEAM_BUILD.md)，并按发布标签取得配套源码。
+
+### 文档索引
+
+| 文档 | 用途 |
+|---|---|
+| [TEAM_BUILD.md](TEAM_BUILD.md) | 队员获取源码、安装依赖、构建和回归 |
+| [VERSION.md](VERSION.md) | 当前版本、版本规则和内部流通范围 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更和验证摘要 |
+| [docs/internal-release.md](docs/internal-release.md) | 内部标签、压缩包、SHA256、分发和回滚 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 分支、提交和接口修改约定 |
+| [docs/mpc_trajectory_integration.md](docs/mpc_trajectory_integration.md) | A6 MPC 轨迹职责和联调检查 |
+| [docs/world_pitch_contract_20261127.md](docs/world_pitch_contract_20261127.md) | 世界 Pitch 接口迁移和主机验证 |
+| [docs/offline_coordinate_diagnostics.md](docs/offline_coordinate_diagnostics.md) | 双板坐标链路离线诊断与实车静态验收 |
 
 2026-11-27本地接口修复：世界Pitch不再截到DM机械区间；A6采用固定40ms契约，失效目标主动撤销旧轨迹。与infantry2.1世界角云台固件配套，尚未部署到Ubuntu/实车；见 [世界Pitch对接与迁移](docs/world_pitch_contract_20261127.md)。
 
@@ -19,19 +39,20 @@ Hikrobot 640×640
     └── 相机/检测器 composable 零拷贝
 ```
 
-本地仓库：
+路径约定：
 
-```text
-/home/rm/rm_vision_mpc/rm_vision
+```bash
+export RM_VISION_WS=/path/to/rm_vision_mpc/rm_vision
+cd "$RM_VISION_WS"
 ```
 
 ### 工作区布局
 
-项目使用无括号、无重复嵌套的标准目录结构：
+推荐将仓库放在独立工作区中，`.deps` 位于仓库上一级：
 
 ```text
-/home/rm/rm_vision_mpc/
-├── .deps -> /home/rm/rm_vision/.deps
+<workspace>/
+├── .deps/
 └── rm_vision/
     ├── src/
     ├── tools/
@@ -41,8 +62,7 @@ Hikrobot 640×640
     └── README.md
 ```
 
-兼容入口 `/home/rm/rm_vision/rm_vision` 指向当前标准工作区。迁移前的旧目录保存在
-`/home/rm/rm_vision/rm_vision.legacy-20261124`，不要继续从备份目录构建或启动。
+不要把历史的 `rm_vision.legacy-*`、解压副本或旧 `install/` 当成当前版本。发布交接以 Git 标签和 `VERSION.md` 为准。
 
 ## 当前验证状态
 
@@ -63,9 +83,10 @@ Hikrobot 640×640
 A6 指令与 100 Hz 电控反馈均可运行；PnP 宽高比过严导致的持续拒绝已改为
 软门控。修改后的版本尚未重新完成真实目标与电控闭环复验。
 
-新增回归测试共 9 项，覆盖 PnP 几何/时序门控、长短边交换角度等价、
-640 快速预处理、置信度噪声缩放和 EKF 更新增益。PnP、预处理、EKF 和
-串口/MPC 回归测试全部通过。
+`v2026.11.30-internal.1` 已完成相关 ROS 2 包构建，并通过图像边界、PnP、
+预处理、EKF、跟踪器初始化、消息转换、串口和 UDP 回环回归。新增测试覆盖
+异常图像布局、CameraInfo 长度约束、跟踪器时间间隔、通用消息长度和异步
+发送缓冲区生命周期。主机测试不等同于 ROS 节点、硬件或实车闭环验证。
 
 ## 数据流
 
@@ -330,7 +351,7 @@ sudo apt install -y \
 OpenVINO 和 OpenCV 安装在用户依赖目录，不覆盖系统 ROS：
 
 ```bash
-cd /home/rm/rm_vision_mpc/rm_vision
+cd "$RM_VISION_WS"
 bash tools/install_openvino.sh
 bash tools/build_opencv_dnn.sh
 ```
@@ -338,8 +359,8 @@ bash tools/build_opencv_dnn.sh
 安装结果：
 
 ```text
-/home/rm/rm_vision_mpc/.deps/openvino-2026.4.1
-/home/rm/rm_vision_mpc/.deps/opencv-4.12-openvino
+<workspace>/.deps/openvino-2026.4.1
+<workspace>/.deps/opencv-4.12-openvino
 ```
 
 系统 ROS 仍使用 OpenCV 4.5.4；YOLO26 Int8 节点使用本地 OpenCV 4.12
@@ -348,7 +369,7 @@ bash tools/build_opencv_dnn.sh
 Python 实验环境：
 
 ```bash
-cd /home/rm/rm_vision_mpc/rm_vision/experiments/yolo26_onnx_cpu
+cd "$RM_VISION_WS/experiments/yolo26_onnx_cpu"
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
@@ -376,7 +397,7 @@ sudo usermod -aG dialout "$USER"
 ## 构建
 
 ```bash
-cd /home/rm/rm_vision_mpc/rm_vision
+cd "$RM_VISION_WS"
 source tools/setup_local.sh
 colcon build --symlink-install --cmake-args -DBUILD_TESTING=OFF
 source tools/setup_local.sh
@@ -387,9 +408,11 @@ source tools/setup_local.sh
 ```bash
 colcon build --symlink-install --cmake-args -DBUILD_TESTING=ON
 ctest --test-dir build/yolo26_dnn_detector --output-on-failure \
-  -R '^test_(pnp_filter|dnn_preprocess)$'
+  -R '^test_(pnp_filter|dnn_preprocess|image_validation)$'
 ctest --test-dir build/armor_tracker --output-on-failure \
-  -R '^test_(measurement_noise|confidence_ekf)$'
+  -R '^test_(measurement_noise|confidence_ekf|tracker_initialization)$'
+ctest --test-dir build/io_context --output-on-failure -R '^test_msg_converters$'
+ctest --test-dir build/udp_driver --output-on-failure -R '^test_udp_data$'
 ctest --test-dir build/rm_serial_driver --output-on-failure \
   -R '^serial_packet_stream_test$'
 ```
@@ -407,7 +430,7 @@ ctest --test-dir build/rm_serial_driver --output-on-failure \
 ### YOLO26 OpenVINO Int8 实时管线
 
 ```bash
-cd /home/rm/rm_vision_mpc/rm_vision
+cd "$RM_VISION_WS"
 source tools/setup_local.sh
 ros2 launch rm_vision_bringup yolo26_cpu_bringup.launch.py
 ```
@@ -426,7 +449,7 @@ armor_tracker
 ### 传统 CV / TensorRT 管线
 
 ```bash
-cd /home/rm/rm_vision_mpc/rm_vision
+cd "$RM_VISION_WS"
 source tools/setup_local.sh
 ros2 launch rm_vision_bringup vision_bringup.launch.py
 ```
@@ -439,7 +462,7 @@ ros2 launch rm_vision_bringup vision_bringup.launch.py
 ### 无硬件模式
 
 ```bash
-cd /home/rm/rm_vision_mpc/rm_vision
+cd "$RM_VISION_WS"
 source tools/setup_local.sh
 ros2 launch rm_vision_bringup no_hardware.launch.py
 ```
@@ -608,7 +631,7 @@ experiments/yolo26_onnx_cpu/results/
 ## Int8 复现
 
 ```bash
-cd /home/rm/rm_vision_mpc/rm_vision
+cd "$RM_VISION_WS"
 source ../.deps/openvino-2026.4.1/setupvars.sh
 cd experiments/yolo26_onnx_cpu
 
@@ -927,7 +950,7 @@ ros2 param set /armor_detector filter.reject_invalid_aspect false
 同时确认启动路径为：
 
 ```bash
-/home/rm/rm_vision_mpc/rm_vision/install
+$RM_VISION_WS/install
 ```
 
 而不是历史安装目录。
@@ -966,20 +989,21 @@ ros2 param get /serial_driver trajectory.ttl_ms
 - Int8 最终阈值 0.35 的 mAP 是 0.5806，低于 FP32 的 0.5995；
   选择 0.35 是为了降低线上假阳性并提高 F1。
 
-## Git
+## 内部版本与交接
 
-远端：
+当前文档版本为 `v2026.11.30-internal.1`。只从战队私有仓库和受控内部存储取得发布包，不使用旧上游仓库作为交付远端。
 
-```text
-https://github.com/subia-su/rm_vision.git
-```
-
-查看：
+交接前执行：
 
 ```bash
-git status
-git log --oneline --decorate -5
+cd "$RM_VISION_WS"
+git status --short
+git log -1 --oneline
+git remote -v
+git tag --points-at HEAD
 ```
+
+`origin` 必须指向战队私有仓库。发布标签、压缩包名称、`VERSION.md` 和 `SHA256SUMS` 必须一致；流程见 [内部发布流程](docs/internal-release.md)。
 
 ## 致谢
 
@@ -990,4 +1014,4 @@ git log --oneline --decorate -5
 - Hikrobot MVS SDK
 - ROS 2、OpenCV、OpenVINO、NNCF
 
-仅用于 RoboMaster 学习、研发与比赛调试。
+仅用于 RoboMaster 战队内部研发、联调和比赛维护。未经战队授权不得公开转载、拆分或再分发。

@@ -1,5 +1,7 @@
 # 双板坐标链路离线诊断
 
+> 流通范围：战队内部。适用版本：`v2026.11.30-internal.1`。文档日期保留为 2026-11-27，记录的是当时的诊断结论。
+
 日期：2026-11-27。配套下位机源提交：`44b6a73ca261177d81184919213490f02ff84651`。
 
 本轮只增加上位机仓库中的主机诊断工具、测试夹具和文档。下位机固件、PID、机械限位、符号、齿比、USB/CAN格式及安全保护均未修改。没有打开串口、连接探针、烧录、启动ROS或运行电机。
@@ -53,14 +55,17 @@ flowchart LR
 python3 tools/diagnose_coordinate_chain.py --firmware /path/to/infantry2.1
 ```
 
-Windows本机可在仓库根目录执行：
+Windows 本机可在仓库根目录执行，先将 `INFANTRY_FW` 设置为配套下位机源码目录：
 
 ```powershell
+$env:INFANTRY_FW = 'C:\path\to\infantry2.1'
 python tools/diagnose_coordinate_chain.py `
-  --firmware 'E:\RoboMaster\002\integration\infantry2.1\infantry2.1' `
-  --cc 'E:\Productivity\x86_64-13.2.0-release-win32-seh-ucrt-rt_v11-rev0\mingw64\bin\gcc.exe' `
-  --cxx 'E:\Productivity\x86_64-13.2.0-release-win32-seh-ucrt-rt_v11-rev0\mingw64\bin\g++.exe'
+  --firmware "$env:INFANTRY_FW" `
+  --cc gcc `
+  --cxx g++
 ```
+
+如果 `gcc`/`g++` 不在 `PATH` 中，请传入本机已验证工具链的完整路径，但不要修改控制参数来迁就旧编译器。
 
 可用 `--result /path/to/result.json` 指定报告路径。程序只编译临时主机可执行文件并写诊断报告，不生成或覆盖板上固件。
 

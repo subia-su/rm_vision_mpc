@@ -1,8 +1,8 @@
 # 世界Pitch对接与迁移（2026-11-27）
 
-本地完整源码位于Windows `E:\RoboMaster\rm_vision_mpc`。此前从GitHub `subia-su/rm_vision_mpc` 提交 `35ca5d59cef9c6986cf994f0183be79b6c16b6e5` 下载完整归档，286个源文件逐个验证Git blob SHA；本地导入基线5eab0ce只用于最初的补丁审计。
+> 流通范围：战队内部。适用版本：`v2026.11.30-internal.1`。文档日期保留为 2026-11-27。
 
-现已将修复迁移到真实上游35ca5d5历史，并发布到本队主仓库 [xkddyl/rm_vision_mpc](https://github.com/xkddyl/rm_vision_mpc)。`origin`指向本队仓库，后续优先通过GitHub分支/提交链接协作；旧的本地导入历史没有推送。本文后面的补丁流程只用于核对现场旧版本，不替代当前GitHub主仓库。
+内部迁移基线参考提交为 `35ca5d59cef9c6986cf994f0183be79b6c16b6e5`，286 个源文件逐个验证 Git blob SHA。上游提交只用于可追溯性，不作为交付远端；源码交接以战队私有仓库中的发布标签为准。本文后面的补丁流程只用于核对现场旧版本，不替代当前发布流程。
 
 ## 改动
 
@@ -58,9 +58,13 @@ GCC13.2/C++14：原串口/MPC回归通过，世界契约76条检查通过；上�
 在**明确选定的源码副本**通过补丁检查后，再应用及编译：
 
 ```bash
-python3 apply_patch.py --workspace /home/rm/rm_vision_mpc/rm_vision
-python3 apply_patch.py --workspace /home/rm/rm_vision_mpc/rm_vision --apply
-cd /home/rm/rm_vision_mpc/rm_vision
+export RM_VISION_WS=/path/to/rm_vision_mpc/rm_vision
+export PATCH_BUNDLE=/path/to/reviewed-world-patch-bundle
+python3 "$RM_VISION_WS/tools/apply_world_patch.py" \
+  --workspace "$RM_VISION_WS" --bundle "$PATCH_BUNDLE"
+python3 "$RM_VISION_WS/tools/apply_world_patch.py" \
+  --workspace "$RM_VISION_WS" --bundle "$PATCH_BUNDLE" --apply
+cd "$RM_VISION_WS"
 source tools/setup_local.sh
 colcon build --packages-select rm_serial_driver rm_vision_bringup --symlink-install --cmake-args -DBUILD_TESTING=ON
 colcon test --packages-select rm_serial_driver --event-handlers console_direct+
