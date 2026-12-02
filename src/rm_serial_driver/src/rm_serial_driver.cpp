@@ -4,6 +4,7 @@
 #include <tf2/LinearMath/Quaternion.h>
 
 #include <rclcpp/logging.hpp>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/qos.hpp>
 #include <rclcpp/utilities.hpp>
 #include <serial_driver/serial_driver.hpp>
@@ -37,11 +38,19 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
 
   getParams();
 
-  mpc_horizon_ = static_cast<std::size_t>(declare_parameter<int>("mpc.horizon", 100));
-  mpc_dt_ = declare_parameter("mpc.dt", 0.01);
-  bullet_speed_ = declare_parameter("aim.bullet_speed", 25.0);
-  system_delay_ = declare_parameter("aim.system_delay", 0.03);
-  gravity_ = declare_parameter("aim.gravity", 9.80665);
+  // These values build the planner once. Reject misleading live changes that used
+  // to update the parameter service without changing the running solver.
+  rcl_interfaces::msg::ParameterDescriptor startup_only;
+  startup_only.read_only = true;
+  startup_only.description = "Startup-only; change YAML/launch arguments and restart serial_driver";
+  reference_mode_ = parse_reference_mode(
+    declare_parameter<std::string>("aim.reference_mode", "ballistic", startup_only));
+
+  mpc_horizon_ = static_cast<std::size_t>(declare_parameter<int>("mpc.horizon", 100, startup_only));
+  mpc_dt_ = declare_parameter("mpc.dt", 0.01, startup_only);
+  bullet_speed_ = declare_parameter("aim.bullet_speed", 25.0, startup_only);
+  system_delay_ = declare_parameter("aim.system_delay", 0.03, startup_only);
+  gravity_ = declare_parameter("aim.gravity", 9.80665, startup_only);
   const auto & overrides = get_node_parameters_interface()->get_parameter_overrides();
   if (overrides.count("mpc.pitch_min") || overrides.count("mpc.pitch_max")) {
     throw std::invalid_argument(
@@ -52,17 +61,17 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   trajectory_policy_.transport_age_ms = declare_parameter<int>("trajectory.transport_age_ms", 2);
   trajectory_policy_.pitch_min = declare_parameter("trajectory.world_pitch_min", -std::acos(-1.0) / 2.0);
   trajectory_policy_.pitch_max = declare_parameter("trajectory.world_pitch_max", std::acos(-1.0) / 2.0);
-  trajectory_policy_.target_timeout_ms = declare_parameter("aim.target_timeout_ms", 50.0);
+  trajectory_policy_.target_timeout_ms = declare_parameter("aim.target_timeout_ms", 50.0, startup_only);
   MpcLimits limits;
-  limits.yaw_speed = declare_parameter("mpc.yaw_speed_limit", 5.0);
-  limits.pitch_speed = declare_parameter("mpc.pitch_speed_limit", 0.6);
-  limits.yaw_acc = declare_parameter("mpc.yaw_acc_limit", 20.0);
-  limits.pitch_acc = declare_parameter("mpc.pitch_acc_limit", 8.0);
+  limits.yaw_speed = declare_parameter("mpc.yaw_speed_limit", 5.0, startup_only);
+  limits.pitch_speed = declare_parameter("mpc.pitch_speed_limit", 0.6, startup_only);
+  limits.yaw_acc = declare_parameter("mpc.yaw_acc_limit", 20.0, startup_only);
+  limits.pitch_acc = declare_parameter("mpc.pitch_acc_limit", 8.0, startup_only);
   MpcWeights weights;
-  weights.angle = declare_parameter("mpc.angle_weight", 30.0);
-  weights.speed = declare_parameter("mpc.speed_weight", 0.8);
-  weights.acceleration = declare_parameter("mpc.acceleration_weight", 0.04);
-  weights.acceleration_delta = declare_parameter("mpc.jerk_weight", 0.2);
+  weights.angle = declare_parameter("mpc.angle_weight", 30.0, startup_only);
+  weights.speed = declare_parameter("mpc.speed_weight", 0.8, startup_only);
+  weights.acceleration = declare_parameter("mpc.acceleration_weight", 0.04, startup_only);
+  weights.acceleration_delta = declare_parameter("mpc.jerk_weight", 0.2, startup_only);
   trajectory_policy_.limits = limits;
   validate_world_policy(trajectory_policy_, pitch_frame);
   if (!std::isfinite(bullet_speed_) || bullet_speed_ <= 1.0 ||
@@ -72,6 +81,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     throw std::invalid_argument("invalid ballistic or A6 freshness parameters");
   }
   mpc_ = std::make_unique<MpcPlanner>(mpc_horizon_, mpc_dt_, limits, weights);
+  RCLCPP_INFO(get_logger(), "Aim reference mode: %s (MPC settings apply at startup)",
+    reference_mode_ == AimReferenceMode::LineOfSight ? "line_of_sight" : "ballistic");
 
   // TF broadcaster
   timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
@@ -81,6 +92,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   latency_pub_ = this->create_publisher<std_msgs::msg::Float64>("/latency", 10);
   trajectory_pub_ =
     this->create_publisher<std_msgs::msg::Float64MultiArray>("/serial_driver/trajectory", 10);
+  reference_pub_ = this->create_publisher<std_msgs::msg::Float64MultiArray>(
+    "/serial_driver/reference_debug", 10);
   planner_status_pub_ = this->create_publisher<std_msgs::msg::String>("/serial_driver/planner_status", 10);
   marker_pub_ = this->create_publisher<visualization_msgs::msg::Marker>("/aiming_point", 10);
 
@@ -200,6 +213,8 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
     const auto reference_origin = std::chrono::steady_clock::now();
     TrajectoryCommand command;
     std::string planner_status = "no_tracking_target";
+    double reference_yaw = std::numeric_limits<double>::quiet_NaN();
+    double reference_pitch = std::numeric_limits<double>::quiet_NaN();
     command.sequence = ++trajectory_sequence_;
     command.host_ms = static_cast<uint32_t>(this->now().nanoseconds() / 1000000LL);
     command.ttl_ms = static_cast<uint16_t>(trajectory_policy_.ttl_ms);
@@ -214,9 +229,12 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
         reference.reserve(mpc_horizon_);
         for (std::size_t k = 0; k < mpc_horizon_; ++k) {
           double flight = 0.0, x = 0.0, y = 0.0, z = 0.0;
-          for (unsigned iteration = 0; iteration < 3; ++iteration) {
-            const double t = message_age + system_delay_ +
-              (static_cast<double>(k) - static_cast<double>(mpc_horizon_ / 2)) * mpc_dt_ + flight;
+          const unsigned iterations = reference_mode_ == AimReferenceMode::Ballistic ? 3u : 1u;
+          for (unsigned iteration = 0; iteration < iterations; ++iteration) {
+            const double t = reference_prediction_time(
+              message_age, system_delay_,
+              (static_cast<double>(k) - static_cast<double>(mpc_horizon_ / 2)) * mpc_dt_,
+              flight, reference_mode_);
             const double center_x = msg->position.x + msg->velocity.x * t;
             const double center_y = msg->position.y + msg->velocity.y * t;
             const double center_z = msg->position.z + msg->velocity.z * t;
@@ -236,20 +254,14 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
                 x = candidate_x; y = candidate_y; z = candidate_z;
               }
             }
-            flight = std::hypot(std::hypot(x, y), z) / bullet_speed_;
+            if (reference_mode_ == AimReferenceMode::Ballistic) {
+              flight = std::hypot(std::hypot(x, y), z) / bullet_speed_;
+            }
           }
-          const double horizontal = std::hypot(x, y);
-          if (horizontal < 0.05) throw std::domain_error("target is too close");
-          const double v2 = bullet_speed_ * bullet_speed_;
-          const double discriminant = v2 * v2 - gravity_ *
-            (gravity_ * horizontal * horizontal + 2.0 * z * v2);
-          if (!std::isfinite(discriminant) || discriminant <= 0.0) {
-            throw std::domain_error("target has no ballistic solution");
-          }
-          const double elevation =
-            std::atan((v2 - std::sqrt(discriminant)) / (gravity_ * horizontal));
-          reference.push_back({std::atan2(y, x), -elevation});
+          reference.push_back(make_aim_reference(x, y, z, reference_mode_, bullet_speed_, gravity_));
         }
+        reference_yaw = reference.at(mpc_horizon_ / 2).yaw;
+        reference_pitch = reference.at(mpc_horizon_ / 2).pitch;
         const PlannedState plan = mpc_->solve(reference);
         command.valid = true;
         command.yaw = static_cast<float>(plan.yaw);
@@ -258,7 +270,8 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
         command.pitch_speed = static_cast<float>(plan.pitch_speed);
         command.yaw_acc = static_cast<float>(plan.yaw_acc);
         command.pitch_acc = static_cast<float>(plan.pitch_acc);
-        planner_status = "ok_world_pitch";
+        planner_status = reference_mode_ == AimReferenceMode::LineOfSight ?
+          "ok_line_of_sight_world_pitch" : "ok_world_pitch";
       } else {
         mpc_->reset();
         if (msg->tracking) {planner_status = "invalid_armor_count";}
@@ -295,6 +308,10 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
       static_cast<double>(command.pitch_acc),
     };
     trajectory_pub_->publish(trajectory_debug);
+    std_msgs::msg::Float64MultiArray reference_debug;
+    reference_debug.data = {reference_yaw, reference_pitch, elapsed_ms,
+      reference_mode_ == AimReferenceMode::LineOfSight ? 1.0 : 0.0};
+    reference_pub_->publish(reference_debug);
     std_msgs::msg::String status_message;
     status_message.data = planner_status;
     planner_status_pub_->publish(status_message);

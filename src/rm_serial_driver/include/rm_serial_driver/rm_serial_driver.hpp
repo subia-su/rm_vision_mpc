@@ -29,6 +29,7 @@
 
 #include "auto_aim_interfaces/msg/target.hpp"
 #include "rm_serial_driver/mpc_planner.hpp"
+#include "rm_serial_driver/aim_reference.hpp"
 #include "rm_serial_driver/world_trajectory_contract.hpp"
 
 namespace rm_serial_driver
@@ -81,6 +82,7 @@ private:
   // For debug usage
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr latency_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr trajectory_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr reference_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr planner_status_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr marker_pub_;
 
@@ -89,6 +91,7 @@ private:
   std::atomic_bool shutting_down_{false};
   std::atomic<std::uint64_t> port_revision_{0};
   std::unique_ptr<MpcPlanner> mpc_;
+  AimReferenceMode reference_mode_ = AimReferenceMode::Ballistic;
   uint16_t trajectory_sequence_ = 0;
   std::size_t mpc_horizon_ = 100;
   double mpc_dt_ = 0.01, bullet_speed_ = 25.0, system_delay_ = 0.03, gravity_ = 9.80665;

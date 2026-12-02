@@ -36,6 +36,7 @@ def main():
         tmp = Path(tmp)
         vectors = tmp / 'a6-vectors.bin'
         for name, sources in (
+            ('aim_reference', ['test/test_aim_reference.cpp']),
             ('serial_packet_stream', ['test/test_packet_stream_standalone.cpp', 'src/mpc_planner.cpp', 'src/crc.cpp']),
             ('world_trajectory_contract', ['test/test_world_trajectory_contract.cpp', 'src/crc.cpp']),
         ):
