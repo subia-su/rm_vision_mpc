@@ -43,6 +43,9 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   rcl_interfaces::msg::ParameterDescriptor startup_only;
   startup_only.read_only = true;
   startup_only.description = "Startup-only; change YAML/launch arguments and restart serial_driver";
+  mpc_frame_enabled_ = declare_parameter("diagnostics.mpc_frame", false, startup_only);
+  diagnostic_run_id_ = std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count());
   reference_mode_ = parse_reference_mode(
     declare_parameter<std::string>("aim.reference_mode", "ballistic", startup_only));
 
@@ -73,6 +76,7 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   weights.acceleration = declare_parameter("mpc.acceleration_weight", 0.04, startup_only);
   weights.acceleration_delta = declare_parameter("mpc.jerk_weight", 0.2, startup_only);
   trajectory_policy_.limits = limits;
+  diagnostic_weights_ = weights;
   validate_world_policy(trajectory_policy_, pitch_frame);
   if (!std::isfinite(bullet_speed_) || bullet_speed_ <= 1.0 ||
     !std::isfinite(system_delay_) || system_delay_ < 0.0 ||
@@ -95,6 +99,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   reference_pub_ = this->create_publisher<std_msgs::msg::Float64MultiArray>(
     "/serial_driver/reference_debug", 10);
   planner_status_pub_ = this->create_publisher<std_msgs::msg::String>("/serial_driver/planner_status", 10);
+  if (mpc_frame_enabled_) {
+    mpc_frame_pub_ = this->create_publisher<std_msgs::msg::String>(
+      "/serial_driver/mpc_frame", rclcpp::SensorDataQoS());
+  }
   marker_pub_ = this->create_publisher<visualization_msgs::msg::Marker>("/aiming_point", 10);
 
   // Detect parameter client
@@ -165,6 +173,16 @@ void RMSerialDriver::receiveData()
       for (std::size_t i = 0; i < received; ++i) {
         ReceivePacket packet{};
         if (parser.push(data[i], packet)) {
+          if (mpc_frame_enabled_) {
+            std::lock_guard<std::mutex> lock(feedback_mutex_);
+            feedback_observation_.available = true;
+            feedback_observation_.received_steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now().time_since_epoch()).count();
+            ++feedback_observation_.counter;
+            feedback_observation_.roll = from_fixed16(packet.roll);
+            feedback_observation_.pitch = from_fixed16(packet.pitch);
+            feedback_observation_.yaw = from_fixed16(packet.yaw);
+          }
           if (!initial_set_param_ || packet.detect_color != previous_receive_color_) {
             setParam(rclcpp::Parameter("detect_color", packet.detect_color));
             previous_receive_color_ = packet.detect_color;
@@ -211,6 +229,21 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
   const auto observed_revision = port_revision_.load(std::memory_order_acquire);
   try {
     const auto reference_origin = std::chrono::steady_clock::now();
+    MpcFrameDiagnostics frame;
+    frame.target = {msg->position.x, msg->position.y, msg->position.z,
+      msg->velocity.x, msg->velocity.y, msg->velocity.z, msg->yaw, msg->v_yaw,
+      msg->radius_1, msg->radius_2, msg->dz, msg->armors_num};
+    frame.config = {mpc_horizon_, mpc_dt_, system_delay_, bullet_speed_, gravity_, reference_mode_};
+    if (mpc_frame_enabled_) {
+      frame.frame_id = ++diagnostic_frame_id_; frame.run_id = diagnostic_run_id_;
+      frame.origin_steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        reference_origin.time_since_epoch()).count();
+      frame.target_id = msg->id; frame.tracking = msg->tracking;
+      frame.target_stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
+      frame.policy = trajectory_policy_; frame.weights = diagnostic_weights_;
+      std::lock_guard<std::mutex> lock(feedback_mutex_);
+      frame.feedback = feedback_observation_;
+    }
     TrajectoryCommand command;
     std::string planner_status = "no_tracking_target";
     double reference_yaw = std::numeric_limits<double>::quiet_NaN();
@@ -225,44 +258,13 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
       {
         const auto age_error = target_age_error(message_age, trajectory_policy_);
         if (!age_error.empty()) {throw std::domain_error(age_error);}
-        std::vector<AimReference> reference;
-        reference.reserve(mpc_horizon_);
-        for (std::size_t k = 0; k < mpc_horizon_; ++k) {
-          double flight = 0.0, x = 0.0, y = 0.0, z = 0.0;
-          const unsigned iterations = reference_mode_ == AimReferenceMode::Ballistic ? 3u : 1u;
-          for (unsigned iteration = 0; iteration < iterations; ++iteration) {
-            const double t = reference_prediction_time(
-              message_age, system_delay_,
-              (static_cast<double>(k) - static_cast<double>(mpc_horizon_ / 2)) * mpc_dt_,
-              flight, reference_mode_);
-            const double center_x = msg->position.x + msg->velocity.x * t;
-            const double center_y = msg->position.y + msg->velocity.y * t;
-            const double center_z = msg->position.z + msg->velocity.z * t;
-            double best_distance = std::numeric_limits<double>::infinity();
-            for (int armor = 0; armor < msg->armors_num; ++armor) {
-              const double armor_yaw = msg->yaw + msg->v_yaw * t +
-                armor * 2.0 * std::acos(-1.0) / msg->armors_num;
-              const bool alternate = msg->armors_num == 4 && (armor & 1);
-              const double radius = alternate ? msg->radius_2 : msg->radius_1;
-              const double candidate_x = center_x - radius * std::cos(armor_yaw);
-              const double candidate_y = center_y - radius * std::sin(armor_yaw);
-              const double candidate_z = center_z + (alternate ? msg->dz : 0.0);
-              const double distance = candidate_x * candidate_x + candidate_y * candidate_y +
-                candidate_z * candidate_z;
-              if (distance < best_distance) {
-                best_distance = distance;
-                x = candidate_x; y = candidate_y; z = candidate_z;
-              }
-            }
-            if (reference_mode_ == AimReferenceMode::Ballistic) {
-              flight = std::hypot(std::hypot(x, y), z) / bullet_speed_;
-            }
-          }
-          reference.push_back(make_aim_reference(x, y, z, reference_mode_, bullet_speed_, gravity_));
-        }
+        auto reference = build_reference_window(frame.target, message_age, frame.config,
+          mpc_frame_enabled_ ? &frame.trace : nullptr);
+        if (mpc_frame_enabled_) {frame.reference = reference;}
         reference_yaw = reference.at(mpc_horizon_ / 2).yaw;
         reference_pitch = reference.at(mpc_horizon_ / 2).pitch;
         const PlannedState plan = mpc_->solve(reference);
+        if (mpc_frame_enabled_) {frame.plan = plan; frame.plan_ready = true;}
         command.valid = true;
         command.yaw = static_cast<float>(plan.yaw);
         command.pitch = static_cast<float>(plan.pitch);
@@ -320,6 +322,20 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
     latency.data = (this->now() - msg->header.stamp).seconds() * 1000.0;
     RCLCPP_DEBUG_STREAM(get_logger(), "Total latency: " + std::to_string(latency.data) + "ms");
     latency_pub_->publish(latency);
+    if (mpc_frame_enabled_) {
+      // Observation only, after USB write completion. Diagnostic errors cannot
+      // change a command, reset the planner, or trigger USB reconnection.
+      try {
+        frame.message_age = message_age; frame.elapsed_ms = elapsed_ms;
+        frame.wire = command; frame.wire_bytes = data; frame.reason = planner_status;
+        std_msgs::msg::String diagnostic;
+        diagnostic.data = frame_json(frame);
+        mpc_frame_pub_->publish(diagnostic);
+      } catch (const std::exception & ex) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+          "MPC diagnostic publish failed: %s", ex.what());
+      }
+    }
   } catch (const std::logic_error & ex) {
     // Errors outside planning/contract validation still leave MCU expiry active.
     RCLCPP_ERROR_THROTTLE(

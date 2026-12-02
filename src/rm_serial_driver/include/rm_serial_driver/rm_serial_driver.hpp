@@ -30,6 +30,7 @@
 #include "auto_aim_interfaces/msg/target.hpp"
 #include "rm_serial_driver/mpc_planner.hpp"
 #include "rm_serial_driver/aim_reference.hpp"
+#include "rm_serial_driver/mpc_frame_diagnostics.hpp"
 #include "rm_serial_driver/world_trajectory_contract.hpp"
 
 namespace rm_serial_driver
@@ -84,12 +85,19 @@ private:
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr trajectory_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr reference_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr planner_status_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mpc_frame_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr marker_pub_;
 
   std::thread receive_thread_;
   std::mutex reopen_mutex_;
   std::atomic_bool shutting_down_{false};
   std::atomic<std::uint64_t> port_revision_{0};
+  std::mutex feedback_mutex_;
+  FeedbackObservation feedback_observation_;
+  bool mpc_frame_enabled_ = false;
+  std::string diagnostic_run_id_;
+  std::uint64_t diagnostic_frame_id_ = 0;
+  MpcWeights diagnostic_weights_;
   std::unique_ptr<MpcPlanner> mpc_;
   AimReferenceMode reference_mode_ = AimReferenceMode::Ballistic;
   uint16_t trajectory_sequence_ = 0;

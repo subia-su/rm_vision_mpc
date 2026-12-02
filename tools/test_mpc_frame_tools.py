@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""PC-only tests; no ROS import, USB access, node launch or motor control."""
+import copy
+import json
+import math
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from mpc_frame_analysis import FrameAnalyzer
+from replay_mpc_frames import ROOT, clean_json, compare_frames, replay
+
+
+def frame(seq=1, frame_id=1, yaw=0., speed=0., stamp=1_000_000_000, valid=True, run='a'):
+    return dict(schema=1, run_id=run, frame_id=frame_id, origin_steady_ns=stamp,
+                wire=dict(sequence=seq, valid=valid, ttl_ms=40, state=[yaw,0.,speed,0.,0.,0.]),
+                reference=[[yaw,0.],[yaw,0.]], plan=[yaw,0.,speed,0.,0.,0.], armor_indices=[0,0],
+                config=dict(dt=.01, limits=[5.,.6,20.,8.]), target=dict(id='plate'),
+                feedback=dict(available=False, rpy=[0.,0.,0.], transport_age_ms=None))
+
+
+class AnalyzerTests(unittest.TestCase):
+    def test_sequence_wrap(self):
+        a=FrameAnalyzer();a.inspect(frame(seq=65535));r=a.inspect(frame(seq=0,frame_id=2,stamp=1_022_000_000,yaw=.01))
+        self.assertEqual(r['adjacent'],1);self.assertEqual(r['yaw_jump'],0)
+
+    def test_duplicate_and_backward_do_not_replace_history(self):
+        for bad in [10,9]:
+            a=FrameAnalyzer();a.inspect(frame(seq=10));r=a.inspect(frame(seq=bad,frame_id=2))
+            self.assertEqual(r['sequence_order_error'],1)
+            r=a.inspect(frame(seq=11,frame_id=2,stamp=1_022_000_000))
+            self.assertEqual(r['adjacent'],1)
+
+    def test_sequence_gap(self):
+        a=FrameAnalyzer();a.inspect(frame());r=a.inspect(frame(seq=3,frame_id=3,stamp=1_022_000_000,yaw=2.4))
+        self.assertEqual(r['sequence_gap'],1);self.assertEqual(r['adjacent'],0)
+
+    def test_invalid_then_reacquisition(self):
+        a=FrameAnalyzer();a.inspect(frame(valid=False));r=a.inspect(frame(seq=2,frame_id=2,stamp=1_022_000_000,yaw=2.4))
+        self.assertEqual(r['acquisition'],1);self.assertEqual(r['adjacent'],0)
+
+    def test_new_run(self):
+        a=FrameAnalyzer();a.inspect(frame());r=a.inspect(frame(run='b',yaw=2.4))
+        self.assertEqual(r['acquisition'],1);self.assertEqual(r['yaw_jump_count'],0)
+
+    def test_pi_shortest_difference(self):
+        a=FrameAnalyzer();a.inspect(frame(yaw=math.pi-.001))
+        r=a.inspect(frame(seq=2,frame_id=2,stamp=1_022_000_000,yaw=-math.pi+.001))
+        self.assertAlmostEqual(r['yaw_step_deg'],math.degrees(.002));self.assertEqual(r['yaw_jump'],0)
+
+    def test_angle_jump_with_zero_derivatives(self):
+        a=FrameAnalyzer();a.inspect(frame());r=a.inspect(frame(seq=2,frame_id=2,stamp=1_022_000_000,yaw=2.4))
+        self.assertEqual(r['yaw_jump'],1);self.assertAlmostEqual(r['max_yaw_step_deg'],math.degrees(2.4))
+
+    def test_acceleration_bound(self):
+        a=FrameAnalyzer();a.inspect(frame());r=a.inspect(frame(seq=2,frame_id=2,stamp=1_022_000_000,speed=1.))
+        self.assertEqual(r['speed_jump'],1)
+
+    def test_expired_or_backward_clock_not_pass(self):
+        for stamp in [900_000_000,1_041_000_000]:
+            a=FrameAnalyzer();a.inspect(frame());r=a.inspect(frame(seq=2,frame_id=2,stamp=stamp,yaw=2.4))
+            self.assertEqual(r['adjacent'],0);self.assertEqual(r['acquisition'],1)
+
+    def test_missing_feedback_is_nan(self):
+        r=FrameAnalyzer().inspect(frame());self.assertTrue(math.isnan(r['yaw_feedback_rad']))
+
+    def test_reference_switch_and_clipping(self):
+        f=frame();f['reference']=[[0.,0.],[.1,0.]];f['armor_indices']=[0,1]
+        r=FrameAnalyzer().inspect(f)
+        self.assertEqual(r['reference_switches'],1);self.assertEqual(r['initial_yaw_rate_clipped'],1)
+
+    def test_strict_json_report(self):
+        r=FrameAnalyzer().inspect(frame());text=json.dumps(clean_json(r),allow_nan=False)
+        self.assertNotIn('NaN',text)
+
+
+class ReplayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        package=ROOT/'src/rm_serial_driver'
+        with tempfile.TemporaryDirectory() as folder:
+            exe=Path(folder)/'fixture'
+            subprocess.run(['g++','-O2','-std=c++14','-Wall','-Wextra','-Werror',
+                            '-I'+str(package/'include'),str(package/'test/test_mpc_diagnostics.cpp'),
+                            str(package/'src/mpc_planner.cpp'),str(package/'src/crc.cpp'),'-o',str(exe)],check=True)
+            p=subprocess.run([str(exe),'--frames'],capture_output=True,text=True,check=True)
+        cls.frames=[json.loads(line) for line in p.stdout.splitlines()]
+        cls.results=replay(cls.frames)
+
+    def test_actual_cpp_pipeline_replay(self):
+        self.assertEqual(len(self.frames),9);self.assertEqual(compare_frames(self.frames,self.results),[])
+
+    def test_strings_nulls_and_missing_state(self):
+        self.assertEqual(self.frames[0]['target']['id'],'armor"\\\n')
+        self.assertIsNone(self.frames[7]['target']['x'])
+        self.assertFalse(self.frames[0]['feedback']['motor_speed_available'])
+        self.assertFalse(self.frames[0]['feedback']['imu_sample_age_available'])
+
+    def test_tampered_wire_detected(self):
+        bad=copy.deepcopy(self.frames);bad[0]['wire']['hex']='00'*38
+        self.assertIn('wire_bytes',compare_frames(bad,self.results)[0]['fields'])
+
+    def test_actual_solver_step_is_detected_without_changing_solver(self):
+        inputs=[]
+        for index,yaw in enumerate([0.,2.4]):
+            f=copy.deepcopy(self.frames[0])
+            f.update(frame_id=index+1,origin_steady_ns=1_000_000_000+index*22_000_000)
+            f['target'].update(x=10*math.cos(yaw),y=10*math.sin(yaw),yaw=yaw,
+                               radius_1=.2,radius_2=.2)
+            f['wire'].update(sequence=index+1,host_ms=index*22)
+            inputs.append(f)
+        outputs=replay(inputs)
+        analyzer=FrameAnalyzer()
+        for source,output in zip(inputs,outputs):
+            for key in ['reference','armor_indices','plan','wire','reason']:
+                source[key]=output[key]
+            row=analyzer.inspect(source)
+        self.assertTrue(all(f['wire']['valid'] for f in outputs))
+        self.assertAlmostEqual(outputs[1]['plan'][0]-outputs[0]['plan'][0],2.4,places=6)
+        self.assertAlmostEqual(outputs[1]['plan'][2],0.,places=6)
+        self.assertAlmostEqual(outputs[1]['plan'][4],0.,places=6)
+        self.assertEqual(row['yaw_jump'],1)
+        self.assertAlmostEqual(row['max_yaw_step_deg'],math.degrees(2.4),places=4)
+
+    def test_pitch_cannot_wrap_by_two_pi(self):
+        bad=copy.deepcopy(self.frames);bad[0]['reference'][0][1]+=2*math.pi
+        self.assertIn('reference',compare_frames(bad,self.results)[0]['fields'])
+
+
+if __name__=='__main__':
+    unittest.main(verbosity=2)

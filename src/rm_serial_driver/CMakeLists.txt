@@ -40,6 +40,10 @@ rclcpp_components_register_node(${PROJECT_NAME}
 
 if(BUILD_TESTING)
   enable_testing()
+  add_executable(mpc_diagnostics_test test/test_mpc_diagnostics.cpp src/mpc_planner.cpp src/crc.cpp)
+  target_include_directories(mpc_diagnostics_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_options(mpc_diagnostics_test PRIVATE -UNDEBUG)
+  add_test(NAME mpc_diagnostics_test COMMAND mpc_diagnostics_test)
   add_executable(aim_reference_test test/test_aim_reference.cpp)
   target_include_directories(aim_reference_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_compile_options(aim_reference_test PRIVATE -UNDEBUG)

@@ -22,6 +22,7 @@
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 分支、提交和接口修改约定 |
 | [docs/mpc_trajectory_integration.md](docs/mpc_trajectory_integration.md) | A6 MPC 轨迹职责和联调检查 |
 | [docs/mpc_los_tuning.md](docs/mpc_los_tuning.md) | 纯视线跟踪、实时绘图与 MPC 调参验收 |
+| [docs/yaw_synchronized_diagnostics.md](docs/yaw_synchronized_diagnostics.md) | Yaw 同帧记录、实际 A6 字节重放与连续性诊断 |
 | [docs/world_pitch_contract_20261127.md](docs/world_pitch_contract_20261127.md) | 世界 Pitch 接口迁移和主机验证 |
 | [docs/offline_coordinate_diagnostics.md](docs/offline_coordinate_diagnostics.md) | 双板坐标链路离线诊断与实车静态验收 |
 
