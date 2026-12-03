@@ -843,6 +843,35 @@ odom2camera:
 ros2 run tf2_ros tf2_echo odom camera_optical_frame
 ```
 
+### P3 标定与时间同步采集
+
+交互式向导：
+
+```bash
+./tools/p3_calibration_wizard.sh
+```
+
+向导依次执行安全预检、可选内参采集、静态时间同步、手动 Pitch
+扫描和 2/4/6/8m 距离记录。所有结果写入新的
+`logs/p3_calibration/<时间戳>/`，不会修改生产 `camera_info.yaml`。
+
+没有物理标定板时会记录 `intrinsics_skipped=true`，继续使用现有
+640×640 内参完成时间同步和静态 PnP 验证。屏幕图片或装甲板尺寸不能
+代替生产内参标定。
+
+单独记录一个场景：
+
+```bash
+./tools/p3_record.sh --label static_time_sync --duration 10
+```
+
+分析器比较 bag 接收时间与消息 header，输出图像/TF 延迟、时间戳
+单调性、目标 Z 范围以及 `target.z` 与云台 Pitch 的相关性：
+
+```bash
+python3 tools/p3_analyze_bag.py <bag目录>
+```
+
 ## 可视化
 
 相机监控：
