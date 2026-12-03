@@ -86,6 +86,11 @@ if(BUILD_TESTING)
     detection_freshness_gate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_compile_options(detection_freshness_gate_test PRIVATE -UNDEBUG)
   add_test(NAME detection_freshness_gate_test COMMAND detection_freshness_gate_test)
+  add_executable(target_yaw_rate_guard_test test/test_target_yaw_rate_guard.cpp)
+  target_include_directories(
+    target_yaw_rate_guard_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_options(target_yaw_rate_guard_test PRIVATE -UNDEBUG)
+  add_test(NAME target_yaw_rate_guard_test COMMAND target_yaw_rate_guard_test)
   add_executable(serial_packet_stream_test
     test/test_packet_stream_standalone.cpp
     src/mpc_planner.cpp

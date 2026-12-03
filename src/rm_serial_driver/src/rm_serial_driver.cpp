@@ -84,6 +84,12 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.detection_max_image_radius_px", 240.0, startup_only);
   detection_required_frames_ = static_cast<std::size_t>(
     declare_parameter<int>("aim.reacquire_required_frames", 3, startup_only));
+  target_yaw_reversal_window_ms_ =
+    declare_parameter("aim.target_yaw_reversal_window_ms", 500.0, startup_only);
+  target_yaw_unstable_hold_ms_ =
+    declare_parameter("aim.target_yaw_unstable_hold_ms", 300.0, startup_only);
+  target_yaw_max_reversals_ = static_cast<std::size_t>(
+    declare_parameter<int>("aim.target_yaw_max_reversals", 2, startup_only));
   MpcLimits limits;
   limits.yaw_speed = declare_parameter("mpc.yaw_speed_limit", 5.0, startup_only);
   limits.pitch_speed = declare_parameter("mpc.pitch_speed_limit", 0.6, startup_only);
@@ -104,7 +110,12 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     planning_period_ms_ > 100.0 || !std::isfinite(detection_timeout_ms_) ||
     detection_timeout_ms_ <= 0.0 || detection_timeout_ms_ > 200.0 ||
     !std::isfinite(detection_max_image_radius_px_) || detection_max_image_radius_px_ <= 0.0 ||
-    detection_required_frames_ == 0 || detection_required_frames_ > 20) {
+    detection_required_frames_ == 0 || detection_required_frames_ > 20 ||
+    !std::isfinite(target_yaw_reversal_window_ms_) || target_yaw_reversal_window_ms_ <= 0.0 ||
+    target_yaw_reversal_window_ms_ > 2000.0 ||
+    !std::isfinite(target_yaw_unstable_hold_ms_) || target_yaw_unstable_hold_ms_ < 0.0 ||
+    target_yaw_unstable_hold_ms_ > 2000.0 || target_yaw_max_reversals_ < 1 ||
+    target_yaw_max_reversals_ > 20) {
     throw std::invalid_argument("invalid ballistic, planning, or A6 freshness parameters");
   }
   DetectionFreshnessConfig detection_config;
@@ -112,6 +123,13 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     static_cast<std::uint64_t>(detection_timeout_ms_ * 1'000'000.0);
   detection_config.required_consecutive_frames = detection_required_frames_;
   detection_gate_ = std::make_unique<DetectionFreshnessGate>(detection_config);
+  TargetYawRateGuardConfig yaw_guard_config;
+  yaw_guard_config.reversal_window_ns =
+    static_cast<std::uint64_t>(target_yaw_reversal_window_ms_ * 1'000'000.0);
+  yaw_guard_config.unstable_hold_ns =
+    static_cast<std::uint64_t>(target_yaw_unstable_hold_ms_ * 1'000'000.0);
+  yaw_guard_config.max_reversals = target_yaw_max_reversals_;
+  target_yaw_guard_ = std::make_unique<TargetYawRateGuard>(yaw_guard_config);
   mpc_ = std::make_unique<MpcPlanner>(
     mpc_horizon_, mpc_dt_, limits, weights, trajectory_policy_.ttl_ms * 0.001);
   feedback_state_ = FeedbackStateEstimator(limits);
@@ -125,6 +143,11 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     get_logger(),
     "Detection gate: timeout %.1f ms, radius %.1f px, reacquire %zu frames",
     detection_timeout_ms_, detection_max_image_radius_px_, detection_required_frames_);
+  RCLCPP_INFO(
+    get_logger(),
+    "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms",
+    target_yaw_max_reversals_, target_yaw_reversal_window_ms_,
+    target_yaw_unstable_hold_ms_);
 
   // TF broadcaster
   timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
@@ -297,6 +320,18 @@ void RMSerialDriver::receiveData()
 
 void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr msg)
 {
+  if (msg->tracking) {
+    const auto now_ns = static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch())
+        .count());
+    const auto guarded = target_yaw_guard_->update(
+      msg->id, msg->armors_num, msg->yaw, msg->v_yaw, now_ns);
+    msg->yaw = guarded.yaw;
+    msg->v_yaw = guarded.v_yaw;
+  } else {
+    target_yaw_guard_->reset();
+  }
   bool reset_detection_gate = false;
   {
     std::lock_guard<std::mutex> lock(target_mutex_);

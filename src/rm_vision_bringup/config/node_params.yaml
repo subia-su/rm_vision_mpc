@@ -38,6 +38,9 @@
     aim.detection_freshness_timeout_ms: 60.0
     aim.detection_max_image_radius_px: 240.0
     aim.reacquire_required_frames: 3
+    aim.target_yaw_reversal_window_ms: 500.0
+    aim.target_yaw_unstable_hold_ms: 300.0
+    aim.target_yaw_max_reversals: 2
     mpc.angle_weight: 30.0
     mpc.speed_weight: 0.8
     mpc.acceleration_weight: 0.04
