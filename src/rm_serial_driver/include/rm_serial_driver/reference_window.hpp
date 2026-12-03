@@ -18,11 +18,13 @@ struct ReferenceConfig
   std::size_t horizon=100;
   double dt=.01, delay=.03, bullet_speed=25, gravity=9.80665;
   AimReferenceMode mode=AimReferenceMode::Ballistic;
+  bool feedback_origin=false;
 };
 struct ReferenceTrace {std::vector<int> armor_indices;};
 
 // Shared by production and the offline replay. Geometry, iteration count,
-// centered time window, candidate selection and coordinate signs are unchanged.
+// schema-1 centered window remains available for archived replay. Production
+// uses a forward window, one physical candidate, and an observed initial state.
 inline std::vector<AimReference> build_reference_window(
   const ReferenceTarget & target, double message_age, const ReferenceConfig & config,
   ReferenceTrace * trace=nullptr)
@@ -30,19 +32,20 @@ inline std::vector<AimReference> build_reference_window(
   std::vector<AimReference> reference;
   reference.reserve(config.horizon);
   if (trace) {trace->armor_indices.clear(); trace->armor_indices.reserve(config.horizon);}
-  for (std::size_t k=0; k<config.horizon; ++k) {
+  struct Point {double x,y,z; int armor;};
+  const auto point_at = [&](double offset,int forced) {
     double flight=0, x=0, y=0, z=0;
     int selected=-1;
     const unsigned iterations=config.mode==AimReferenceMode::Ballistic ? 3u : 1u;
     for (unsigned iteration=0; iteration<iterations; ++iteration) {
       const double t=reference_prediction_time(message_age, config.delay,
-        (static_cast<double>(k)-static_cast<double>(config.horizon/2))*config.dt,
+        offset,
         flight, config.mode);
       const double center_x=target.x+target.vx*t;
       const double center_y=target.y+target.vy*t;
       const double center_z=target.z+target.vz*t;
       double best_distance=std::numeric_limits<double>::infinity();
-      for (int armor=0; armor<target.armors_num; ++armor) {
+      for (int armor=forced<0?0:forced; armor<(forced<0?target.armors_num:forced+1); ++armor) {
         const double armor_yaw=target.yaw+target.v_yaw*t+
           armor*2.0*std::acos(-1.0)/target.armors_num;
         const bool alternate=target.armors_num==4 && (armor & 1);
@@ -61,8 +64,17 @@ inline std::vector<AimReference> build_reference_window(
         flight=std::hypot(std::hypot(x,y),z)/config.bullet_speed;
       }
     }
-    reference.push_back(make_aim_reference(x,y,z,config.mode,config.bullet_speed,config.gravity));
-    if (trace) {trace->armor_indices.push_back(selected);}
+    return Point{x,y,z,selected};
+  };
+  // A forward MPC window follows one physical armor. It must not differentiate
+  // a nearest-armor switch as though it were the target's angular velocity.
+  const int fixed=config.feedback_origin ? point_at(0.0,-1).armor : -1;
+  for (std::size_t k=0; k<config.horizon; ++k) {
+    const double offset=config.feedback_origin ? (static_cast<double>(k)+1.0)*config.dt :
+      (static_cast<double>(k)-static_cast<double>(config.horizon/2))*config.dt;
+    const auto p=point_at(offset,fixed);
+    reference.push_back(make_aim_reference(p.x,p.y,p.z,config.mode,config.bullet_speed,config.gravity));
+    if (trace) {trace->armor_indices.push_back(p.armor);}
   }
   return reference;
 }

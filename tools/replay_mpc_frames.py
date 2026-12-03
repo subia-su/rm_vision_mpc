@@ -20,6 +20,14 @@ def request(f):
     values += c['limits'] + c['weights']
     values += [c['ttl_ms'], c['transport_age_ms'], c['pitch_min'], c['pitch_max'],
                c['target_timeout_ms'], f['elapsed_ms'], w['sequence'], w['host_ms']]
+    initial = f.get('initial_state')
+    values += [int(c.get('feedback_origin', False)), int(initial is not None)]
+    values += initial if initial is not None else [0., 0., 0., 0.]
+    values += f.get('previous_control', [0, 0., 0.])
+    values += [f.get('initial_error') or '-']
+    feedback=f['feedback']
+    values += [f['origin_steady_ns'],int(feedback['available']),feedback.get('counter',0),
+               feedback.get('received_steady_ns',0),feedback['rpy'][2],feedback['rpy'][1]]
     return ' '.join('nan' if v is None else str(v) for v in values)
 
 
@@ -66,7 +74,7 @@ def clean_json(value):
     return value
 
 
-def replay(frames):
+def replay(frames, replan_feedback=False):
     package = ROOT / 'src/rm_serial_driver'
     with tempfile.TemporaryDirectory(prefix='mpc-frame-replay-') as folder:
         exe = Path(folder) / 'replay'
@@ -74,7 +82,7 @@ def replay(frames):
                         '-I'+str(package/'include'), str(ROOT/'tools/mpc_replay.cpp'),
                         str(package/'src/mpc_planner.cpp'), str(package/'src/crc.cpp'),
                         '-o', str(exe)], check=True)
-        result = subprocess.run([str(exe)], input='\n'.join(request(f) for f in frames)+'\n',
+        result = subprocess.run([str(exe)]+(['--replan-feedback'] if replan_feedback else []), input='\n'.join(request(f) for f in frames)+'\n',
                                 capture_output=True, text=True, timeout=180)
         if result.returncode:
             raise RuntimeError(result.stderr)

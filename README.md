@@ -1,5 +1,7 @@
 # rm_vision
 
+2026-12-03：当前状态起点 MPC 与下位机 Yaw 坐标接口修复已完成构建和 S 档验证；C 档运动尚待验收。入口统一为 `tools/start_mpc_feedback.sh`，详见 [修复与验收说明](docs/mpc_feedback_origin_fix.md)。
+
 > **内部资料，仅限战队成员和授权维护人员使用。** 本项目包含内部模型、标定参数和海康 SDK 文件，不得上传公开仓库、公开 Release、公开网盘或第三方平台。
 
 | 项目 | 当前值 |

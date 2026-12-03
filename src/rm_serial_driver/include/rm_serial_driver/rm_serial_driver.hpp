@@ -29,6 +29,7 @@
 
 #include "auto_aim_interfaces/msg/target.hpp"
 #include "rm_serial_driver/mpc_planner.hpp"
+#include "rm_serial_driver/feedback_state.hpp"
 #include "rm_serial_driver/aim_reference.hpp"
 #include "rm_serial_driver/mpc_frame_diagnostics.hpp"
 #include "rm_serial_driver/world_trajectory_contract.hpp"
@@ -94,9 +95,11 @@ private:
   std::atomic<std::uint64_t> port_revision_{0};
   std::mutex feedback_mutex_;
   FeedbackObservation feedback_observation_;
+  FeedbackStateEstimator feedback_state_;
   bool mpc_frame_enabled_ = false;
   std::string diagnostic_run_id_;
   std::uint64_t diagnostic_frame_id_ = 0;
+  std::uint64_t last_plan_origin_ns_ = 0;
   MpcWeights diagnostic_weights_;
   std::unique_ptr<MpcPlanner> mpc_;
   AimReferenceMode reference_mode_ = AimReferenceMode::Ballistic;

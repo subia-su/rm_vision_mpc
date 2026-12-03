@@ -2,7 +2,7 @@
 """PC-only C++ A6 -> actual Gimbal -> CAN -> actual Chassis diagnostics.
 
 No serial libraries, probe commands, ROS launch, firmware writes or hardware IO.
-An expected coordinate discrepancy is reported separately from test success.
+Control-basis alignment is checked separately from C-mode hardware acceptance.
 """
 import argparse
 import csv
@@ -37,6 +37,11 @@ def wrap(angle):
 def near(actual, expected, tolerance, label):
     if not math.isfinite(actual) or abs(actual - expected) > tolerance:
         raise AssertionError(f'{label}: {actual} != {expected} +/- {tolerance}')
+
+
+def git_ref(path):
+    result=subprocess.run(['git','-C',str(path),'rev-parse','HEAD'],capture_output=True,text=True)
+    return result.stdout.strip() if result.returncode==0 else None
 
 
 def main():
@@ -101,8 +106,8 @@ def main():
     host_hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                    for p in host_inputs}
     machine = run([cc, '-dumpmachine']).strip()
-    fp = ['-msse2', '-mfpmath=sse', '-fexcess-precision=standard'] if any(
-        arch in machine for arch in ('i686', 'i386', 'x86_64')) else []
+    fp = ['-msse2', '-mfpmath=sse', '-fexcess-precision=standard'] if (machine=='mingw32' or any(
+        arch in machine for arch in ('i686', 'i386', 'x86_64'))) else []
     cases = []
     with tempfile.TemporaryDirectory(prefix='coordinate-chain-') as directory:
         tmp = Path(directory)
@@ -159,8 +164,8 @@ def main():
                 assert head[0] == 1 and head[1] == tail[4] and head[7] == tail[7]
                 angle, speed, accel = struct.unpack('>h', head[2:4])[0] * .01, \
                     struct.unpack('>h', tail[:2])[0] * .001, struct.unpack('>h', tail[2:4])[0] * .001
-                near(wrap(math.radians(angle)-py),0,math.radians(.0101),name+' CAN angle')
-                near(speed,pvy,.00101,name+' CAN speed');near(accel,pay,.00101,name+' CAN acceleration')
+                near(wrap(math.radians(angle)-wrap(-py+math.pi)),0,math.radians(.0101),name+' CAN control basis')
+                near(speed,-pvy,.00101,name+' CAN world speed');near(accel,-pay,.00101,name+' CAN world acceleration')
                 observations = []
                 for variant in range(4):
                     data = run([executables['chassis']], f'{ticks} {epoch} {variant} {head_hex} {tail_hex}\n')
@@ -186,24 +191,24 @@ def main():
     unchanged = before == hashes()
     assert unchanged, 'Firmware source changed during the read-only diagnostic'
     zero = next(c for c in cases if c['name']=='yaw_zero')['can_observations'][0]
-    near(abs(zero['yaw_error_deg']),180,.001,'known zero-origin mismatch')
+    near(zero['yaw_error_deg'],0,.06,'world echo matches unchanged control origin')
     report = dict(schema=1,firmware_root=str(firmware),
-                  host_base_commit=run(['git','-C',ROOT,'rev-parse','HEAD']).strip(),
+                  host_base_commit=git_ref(ROOT),
                   host_source_sha256=host_hashes,
-                  firmware_commit=run(['git','-C',firmware,'rev-parse','HEAD']).strip(),
+                  firmware_commit=git_ref(firmware),
                   cc=run([cc,'--version']).splitlines()[0],
                   cxx=run([cxx,'--version']).splitlines()[0],firmware_sha256=before,
                   host_checks_passed=True,cases=cases,firmware_unchanged=unchanged,
                   fixture_count=len(cases),
                   can_scenario_count=sum(len(c.get('can_observations',[])) for c in cases),
-                  coordinate_acceptance='BLOCKED_PENDING_MECHANICAL_YAW_FRAME_CONFIRMATION',
+                  coordinate_acceptance='HOST_BASIS_ALIGNED_PENDING_C_MOTION',
                   known_zero_origin_error_deg=zero['yaw_error_deg'],
                   hardware_verified=False,ros2_build_verified=False,
                   limitations=['Sensor/RC/peer/time inputs are host fixtures.',
                                'INS encoder statements are extracted; AHRS acquisition is not simulated.',
                                'RC/0x300 health envelopes are fixtures; the real senddata_task scheduler is not run.',
                                'The full detector/TF/ballistic/MPC ROS node is not run.',
-                               'Expected discrepancy checks do not certify correct motion.'])
+                               'Host alignment checks do not certify correct C-mode motion.'])
     args.result.parent.mkdir(parents=True,exist_ok=True)
     args.result.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     print(f'{len(cases)} fixtures PASS; coordinate acceptance: {report["coordinate_acceptance"]}')

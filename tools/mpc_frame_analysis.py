@@ -13,7 +13,7 @@ class FrameAnalyzer:
         self.max_yaw_step_deg = 0.0
 
     def inspect(self, frame):
-        if frame.get('schema') != 1:
+        if frame.get('schema') not in (1, 2):
             raise ValueError('unsupported MPC diagnostic schema')
         wire = frame['wire']
         refs = frame['reference']
@@ -39,7 +39,8 @@ class FrameAnalyzer:
             row['initial_yaw_rate'] = wrapped(refs[1][0] - refs[0][0]) / cfg['dt']
             row['initial_yaw_rate_clipped'] = float(abs(row['initial_yaw_rate']) > cfg['limits'][0])
         if refs:
-            row['yaw_reference_rad'], row['pitch_reference_rad'] = refs[len(refs)//2]
+            point=0 if cfg.get('feedback_origin') else len(refs)//2
+            row['yaw_reference_rad'], row['pitch_reference_rad'] = refs[point]
         if plan is not None:
             row['yaw_plan_rad'], row['pitch_plan_rad'] = plan[:2]
             if row['yaw_reference_rad'] is not None and plan[0] is not None:
@@ -74,7 +75,8 @@ class FrameAnalyzer:
                 row['speed_jump'] = float(abs(row['yaw_speed_step']) > row['yaw_speed_step_bound'] + 1e-6)
                 if refs and prev['reference']:
                     row['yaw_mid_step_deg'] = math.degrees(wrapped(
-                        refs[len(refs)//2][0] - prev['reference'][len(prev['reference'])//2][0]))
+                        refs[0 if cfg.get('feedback_origin') else len(refs)//2][0] -
+                        prev['reference'][0 if prev['config'].get('feedback_origin') else len(prev['reference'])//2][0]))
                 row['target_id_changed'] = float(frame['target']['id'] != prev['target']['id'])
                 self.jump_count += int(row['yaw_jump'])
                 self.max_yaw_step_deg = max(self.max_yaw_step_deg, abs(row['yaw_step_deg']))

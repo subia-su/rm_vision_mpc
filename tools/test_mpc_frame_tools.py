@@ -127,5 +127,54 @@ class ReplayTests(unittest.TestCase):
         self.assertIn('reference',compare_frames(bad,self.results)[0]['fields'])
 
 
+class FeedbackReplayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        package=ROOT/'src/rm_serial_driver'
+        with tempfile.TemporaryDirectory() as folder:
+            exe=Path(folder)/'fixture'
+            subprocess.run(['g++','-O2','-std=c++14','-Wall','-Wextra','-Werror',
+                            '-I'+str(package/'include'),str(package/'test/test_mpc_feedback_frames.cpp'),
+                            str(package/'src/mpc_planner.cpp'),str(package/'src/crc.cpp'),'-o',str(exe)],check=True)
+            p=subprocess.run([str(exe)],capture_output=True,text=True,check=True)
+        cls.frames=[json.loads(line) for line in p.stdout.splitlines()]
+        cls.results=replay(cls.frames)
+
+    def test_feedback_origin_replays_with_control_history(self):
+        self.assertEqual(len(self.frames),8)
+        self.assertEqual(compare_frames(self.frames,self.results),[])
+        self.assertTrue(all(f['schema']==2 for f in self.frames))
+        self.assertTrue(self.frames[1]['previous_control'][0])
+        self.assertTrue(any(abs(v)>0 for v in self.frames[1]['previous_control'][1:]))
+
+    def test_target_step_does_not_move_initial_state(self):
+        for f in self.frames:
+            if f['plan'] is not None:
+                self.assertEqual(f['plan'][:4],f['initial_state'])
+                self.assertLessEqual(abs(f['wire']['state'][2]+.04*f['wire']['state'][4]),5+1e-7)
+                self.assertLessEqual(abs(f['wire']['state'][3]+.04*f['wire']['state'][5]),.6+1e-7)
+                self.assertEqual(len(set(f['armor_indices'])),1)
+
+    def test_independent_axis_and_hold_bounds(self):
+        from check_feedback_output import inspect
+        self.assertEqual(inspect(self.frames)['errors'],[])
+
+    def test_independent_checker_detects_pitch_and_speed_errors(self):
+        from check_feedback_output import inspect
+        bad=copy.deepcopy(self.frames)
+        bad[1]['initial_state'][1]+=1.
+        bad[1]['plan'][1]+=1.
+        bad[2]['plan'][4]=21.
+        reasons=[x['reason'] for x in inspect(bad)['errors']]
+        self.assertIn('state_angle_step',reasons)
+        self.assertIn('packet_hold_bounds',reasons)
+
+    def test_warmup_stale_and_loss_are_explicit(self):
+        self.assertEqual(self.frames[3]['reason'],'feedback_velocity_warmup')
+        self.assertEqual(self.frames[4]['reason'],'stale_target')
+        self.assertEqual(self.frames[5]['reason'],'no_tracking_target')
+        self.assertTrue(all(not self.frames[i]['wire']['valid'] for i in [3,4,5]))
+
+
 if __name__=='__main__':
     unittest.main(verbosity=2)

@@ -84,7 +84,9 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   {
     throw std::invalid_argument("invalid ballistic or A6 freshness parameters");
   }
-  mpc_ = std::make_unique<MpcPlanner>(mpc_horizon_, mpc_dt_, limits, weights);
+  mpc_ = std::make_unique<MpcPlanner>(mpc_horizon_, mpc_dt_, limits, weights,
+    trajectory_policy_.ttl_ms*0.001);
+  feedback_state_ = FeedbackStateEstimator(limits);
   RCLCPP_INFO(get_logger(), "Aim reference mode: %s (MPC settings apply at startup)",
     reference_mode_ == AimReferenceMode::LineOfSight ? "line_of_sight" : "ballistic");
 
@@ -173,7 +175,7 @@ void RMSerialDriver::receiveData()
       for (std::size_t i = 0; i < received; ++i) {
         ReceivePacket packet{};
         if (parser.push(data[i], packet)) {
-          if (mpc_frame_enabled_) {
+          {
             std::lock_guard<std::mutex> lock(feedback_mutex_);
             feedback_observation_.available = true;
             feedback_observation_.received_steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -182,6 +184,8 @@ void RMSerialDriver::receiveData()
             feedback_observation_.roll = from_fixed16(packet.roll);
             feedback_observation_.pitch = from_fixed16(packet.pitch);
             feedback_observation_.yaw = from_fixed16(packet.yaw);
+            feedback_state_.add(feedback_observation_.received_steady_ns,
+              feedback_observation_.yaw, feedback_observation_.pitch);
           }
           if (!initial_set_param_ || packet.detect_color != previous_receive_color_) {
             setParam(rclcpp::Parameter("detect_color", packet.detect_color));
@@ -228,12 +232,32 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
 {
   const auto observed_revision = port_revision_.load(std::memory_order_acquire);
   try {
-    const auto reference_origin = std::chrono::steady_clock::now();
+    auto reference_origin = std::chrono::steady_clock::now();
     MpcFrameDiagnostics frame;
     frame.target = {msg->position.x, msg->position.y, msg->position.z,
       msg->velocity.x, msg->velocity.y, msg->velocity.z, msg->yaw, msg->v_yaw,
       msg->radius_1, msg->radius_2, msg->dz, msg->armors_num};
     frame.config = {mpc_horizon_, mpc_dt_, system_delay_, bullet_speed_, gravity_, reference_mode_};
+    frame.config.feedback_origin = true;
+    {
+      std::lock_guard<std::mutex> lock(feedback_mutex_);
+      reference_origin = std::chrono::steady_clock::now();
+      const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        reference_origin.time_since_epoch()).count();
+      frame.feedback = feedback_observation_;
+      try {
+        frame.initial = feedback_state_.at(static_cast<std::uint64_t>(ns));
+        frame.raw_initial = feedback_state_.raw_fit();
+        frame.initial_model_limited = feedback_state_.model_limited();
+        frame.initial_ready = true;
+      } catch (const std::domain_error & ex) {frame.initial_error = ex.what();}
+    }
+    const auto origin_ns = static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(reference_origin.time_since_epoch()).count());
+    if (last_plan_origin_ns_ && origin_ns-last_plan_origin_ns_>
+      static_cast<std::uint64_t>(trajectory_policy_.ttl_ms)*1000000ULL) {mpc_->reset();}
+    last_plan_origin_ns_ = origin_ns;
+    frame.previous_control = mpc_->control_history();
     if (mpc_frame_enabled_) {
       frame.frame_id = ++diagnostic_frame_id_; frame.run_id = diagnostic_run_id_;
       frame.origin_steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -241,8 +265,6 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
       frame.target_id = msg->id; frame.tracking = msg->tracking;
       frame.target_stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
       frame.policy = trajectory_policy_; frame.weights = diagnostic_weights_;
-      std::lock_guard<std::mutex> lock(feedback_mutex_);
-      frame.feedback = feedback_observation_;
     }
     TrajectoryCommand command;
     std::string planner_status = "no_tracking_target";
@@ -258,12 +280,13 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
       {
         const auto age_error = target_age_error(message_age, trajectory_policy_);
         if (!age_error.empty()) {throw std::domain_error(age_error);}
+        if (!frame.initial_ready) {throw std::domain_error(frame.initial_error);}
         auto reference = build_reference_window(frame.target, message_age, frame.config,
           mpc_frame_enabled_ ? &frame.trace : nullptr);
         if (mpc_frame_enabled_) {frame.reference = reference;}
-        reference_yaw = reference.at(mpc_horizon_ / 2).yaw;
-        reference_pitch = reference.at(mpc_horizon_ / 2).pitch;
-        const PlannedState plan = mpc_->solve(reference);
+        reference_yaw = reference.front().yaw;
+        reference_pitch = reference.front().pitch;
+        const PlannedState plan = mpc_->solve(reference, frame.initial);
         if (mpc_frame_enabled_) {frame.plan = plan; frame.plan_ready = true;}
         command.valid = true;
         command.yaw = static_cast<float>(plan.yaw);
@@ -429,6 +452,11 @@ void RMSerialDriver::getParams()
 
 void RMSerialDriver::reopenPort(std::uint64_t observed_revision)
 {
+  {
+    std::lock_guard<std::mutex> lock(feedback_mutex_);
+    feedback_state_.clear();
+    feedback_observation_.available = false;
+  }
   std::unique_lock<std::mutex> reconnect_lock(reopen_mutex_);
   if (
     shutting_down_.load(std::memory_order_acquire) ||
