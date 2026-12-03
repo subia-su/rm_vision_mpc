@@ -20,6 +20,26 @@ def frame(seq=1, frame_id=1, yaw=0., speed=0., stamp=1_000_000_000, valid=True, 
 
 
 class AnalyzerTests(unittest.TestCase):
+    def test_schema2_schema3_preserve_scalar_and_continuity_fields(self):
+        legacy=frame();legacy['schema']=2
+        legacy['config']['feedback_origin']=True
+        legacy['reference']=[[.2,.03],[.25,.04]]
+        candidate=copy.deepcopy(legacy);candidate['schema']=3
+        candidate['reference_initial']=[.1,.01,0.,0.]
+        candidate['reference_carried']=True
+        first=FrameAnalyzer().inspect(legacy);second=FrameAnalyzer().inspect(candidate)
+        self.assertEqual(set(first),set(second))
+        for key,value in first.items():
+            if isinstance(value,float) and math.isnan(value):self.assertTrue(math.isnan(second[key]),key)
+            else:self.assertEqual(value,second[key],key)
+        self.assertEqual(second['yaw_reference_rad'],.2)
+        self.assertEqual(second['pitch_reference_rad'],.03)
+
+    def test_unknown_schema_is_rejected(self):
+        bad=frame();bad['schema']=4
+        with self.assertRaisesRegex(ValueError,'unsupported'):
+            FrameAnalyzer().inspect(bad)
+
     def test_sequence_wrap(self):
         a=FrameAnalyzer();a.inspect(frame(seq=65535));r=a.inspect(frame(seq=0,frame_id=2,stamp=1_022_000_000,yaw=.01))
         self.assertEqual(r['adjacent'],1);self.assertEqual(r['yaw_jump'],0)
@@ -189,6 +209,17 @@ class ReferenceReplayTests(unittest.TestCase):
             p=subprocess.run([str(exe)],capture_output=True,text=True,check=True)
         cls.frames=[json.loads(line) for line in p.stdout.splitlines()]
         cls.results=replay(cls.frames)
+
+    def test_schema3_cpp_frames_are_recordable(self):
+        analyzer=FrameAnalyzer()
+        rows=[analyzer.inspect(f) for f in self.frames]
+        self.assertEqual(len(rows),96)
+        for f,row in zip(self.frames,rows):
+            self.assertEqual(row['sequence'],f['wire']['sequence'])
+            self.assertEqual(bool(row['valid']),f['wire']['valid'])
+            if f['wire']['valid']:
+                self.assertEqual(row['yaw_command_rad'],f['wire']['state'][0])
+                self.assertEqual(row['pitch_command_rad'],f['wire']['state'][1])
 
     def test_schema3_exact_wire_replay(self):
         self.assertEqual(len(self.frames),96)

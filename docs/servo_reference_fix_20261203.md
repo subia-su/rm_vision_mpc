@@ -60,3 +60,7 @@ bash tools/start_servo_reference.sh
 先备份并核对两板身份，S档更新匹配固件；再S档验证USB、CAN、有效目标和参考时效，最后由操作者短时切C，观察方向、进入/退出、跟随、抖动、保护和实际控制周期。不自动切C或开启火控。
 
 机械不可达Pitch目标仍按原规则拒绝，5A仍未提供档位/执行ACK或真实角速度。必须区分上位机写入完成、MCU准入、实际电机运动。摩擦、负载、控制周期和机构共振仍需实车核验。
+
+## 2026-12-03 live diagnostic recorder compatibility
+
+The paired candidate emits schema3. The read-only FrameAnalyzer still accepted only schema1/2, so the recorder rejected new frames before saving them. It now accepts schema3 with the same scalar and continuity fields. Three added tests cover schema2/3 scalar parity, unknown-version rejection, and recording all 96 real C++ schema3 fixture frames. `python3 tools/test_mpc_frame_tools.py`: 30/30 passed. This changes no planner, control gains, A6/5A bytes, or firmware. The visible candidate launch and target recorder are running; S-mode reception is verified separately and does not validate motor motion.

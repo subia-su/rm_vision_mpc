@@ -13,7 +13,7 @@ class FrameAnalyzer:
         self.max_yaw_step_deg = 0.0
 
     def inspect(self, frame):
-        if frame.get('schema') not in (1, 2):
+        if frame.get('schema') not in (1, 2, 3):
             raise ValueError('unsupported MPC diagnostic schema')
         wire = frame['wire']
         refs = frame['reference']
