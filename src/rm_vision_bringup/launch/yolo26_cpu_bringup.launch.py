@@ -54,7 +54,7 @@ def generate_launch_description():
     serial_config = parameters["/serial_driver"]["ros__parameters"]
     tuning_arguments = [
         ("mpc_frame_diagnostics", "diagnostics.mpc_frame", False, bool),
-        ("mpc_reference_progression", "mpc.reference_progression", False, bool),
+        ("mpc_planning_period_ms", "mpc.planning_period_ms", 10.0, float),
         ("aim_reference_mode", "aim.reference_mode", "ballistic", str),
         ("los_hold_tracked_armor", "aim.los_hold_tracked_armor", False, bool),
         ("mpc_angle_weight", "mpc.angle_weight", 30.0, float),

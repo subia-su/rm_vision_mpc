@@ -23,7 +23,7 @@
     # Upper-level MPC and A6 trajectory packet settings.
     # Use line_of_sight for non-firing tracking tests; the normal default is unchanged.
     aim.reference_mode: ballistic
-    mpc.reference_progression: true
+    mpc.planning_period_ms: 10.0
     mpc.horizon: 100
     mpc.dt: 0.01
     mpc.yaw_speed_limit: 5.0

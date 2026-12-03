@@ -28,11 +28,11 @@
 #include <vector>
 
 #include "auto_aim_interfaces/msg/target.hpp"
-#include "rm_serial_driver/mpc_planner.hpp"
-#include "rm_serial_driver/feedback_state.hpp"
-#include "rm_serial_driver/reference_state.hpp"
 #include "rm_serial_driver/aim_reference.hpp"
+#include "rm_serial_driver/feedback_state.hpp"
 #include "rm_serial_driver/mpc_frame_diagnostics.hpp"
+#include "rm_serial_driver/mpc_planner.hpp"
+#include "rm_serial_driver/reference_state.hpp"
 #include "rm_serial_driver/world_trajectory_contract.hpp"
 
 namespace rm_serial_driver
@@ -48,6 +48,10 @@ private:
   void getParams();
 
   void receiveData();
+
+  void receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr msg);
+
+  void planningLoop();
 
   void sendData(auto_aim_interfaces::msg::Target::SharedPtr msg);
 
@@ -81,6 +85,9 @@ private:
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
   rclcpp::Subscription<auto_aim_interfaces::msg::Target>::SharedPtr target_sub_;
+  rclcpp::TimerBase::SharedPtr planning_timer_;
+  std::mutex target_mutex_;
+  auto_aim_interfaces::msg::Target::SharedPtr latest_target_;
 
   // For debug usage
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr latency_pub_;
@@ -97,10 +104,8 @@ private:
   std::mutex feedback_mutex_;
   FeedbackObservation feedback_observation_;
   FeedbackStateEstimator feedback_state_;
-  ReferenceState reference_state_;
-  bool reference_progression_enabled_=false;
-  bool los_hold_tracked_armor_=false;
-  std::uint64_t reference_port_revision_=0;
+  bool los_hold_tracked_armor_ = false;
+  std::uint64_t reference_port_revision_ = 0;
   bool mpc_frame_enabled_ = false;
   std::string diagnostic_run_id_;
   std::uint64_t diagnostic_frame_id_ = 0;
@@ -110,6 +115,7 @@ private:
   AimReferenceMode reference_mode_ = AimReferenceMode::Ballistic;
   uint16_t trajectory_sequence_ = 0;
   std::size_t mpc_horizon_ = 100;
+  double planning_period_ms_ = 10.0;
   double mpc_dt_ = 0.01, bullet_speed_ = 25.0, system_delay_ = 0.03, gravity_ = 9.80665;
   WorldTrajectoryPolicy trajectory_policy_;
 };
