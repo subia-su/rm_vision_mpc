@@ -27,8 +27,10 @@
 #include <thread>
 #include <vector>
 
+#include "auto_aim_interfaces/msg/armors.hpp"
 #include "auto_aim_interfaces/msg/target.hpp"
 #include "rm_serial_driver/aim_reference.hpp"
+#include "rm_serial_driver/detection_freshness_gate.hpp"
 #include "rm_serial_driver/feedback_state.hpp"
 #include "rm_serial_driver/mpc_frame_diagnostics.hpp"
 #include "rm_serial_driver/mpc_planner.hpp"
@@ -50,6 +52,8 @@ private:
   void receiveData();
 
   void receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr msg);
+
+  void receiveDetections(auto_aim_interfaces::msg::Armors::SharedPtr msg);
 
   void planningLoop();
 
@@ -85,9 +89,14 @@ private:
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
   rclcpp::Subscription<auto_aim_interfaces::msg::Target>::SharedPtr target_sub_;
+  rclcpp::Subscription<auto_aim_interfaces::msg::Armors>::SharedPtr detection_sub_;
   rclcpp::TimerBase::SharedPtr planning_timer_;
   std::mutex target_mutex_;
   auto_aim_interfaces::msg::Target::SharedPtr latest_target_;
+  std::mutex detection_mutex_;
+  std::unique_ptr<DetectionFreshnessGate> detection_gate_;
+  double detection_timeout_ms_ = 60.0;
+  std::size_t detection_required_frames_ = 3;
 
   // For debug usage
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr latency_pub_;

@@ -78,6 +78,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("trajectory.world_pitch_max", std::acos(-1.0) / 2.0);
   trajectory_policy_.target_timeout_ms =
     declare_parameter("aim.target_timeout_ms", 50.0, startup_only);
+  detection_timeout_ms_ =
+    declare_parameter("aim.detection_freshness_timeout_ms", 60.0, startup_only);
+  detection_required_frames_ = static_cast<std::size_t>(
+    declare_parameter<int>("aim.reacquire_required_frames", 3, startup_only));
   MpcLimits limits;
   limits.yaw_speed = declare_parameter("mpc.yaw_speed_limit", 5.0, startup_only);
   limits.pitch_speed = declare_parameter("mpc.pitch_speed_limit", 0.6, startup_only);
@@ -95,9 +99,16 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     !std::isfinite(bullet_speed_) || bullet_speed_ <= 1.0 || !std::isfinite(system_delay_) ||
     system_delay_ < 0.0 || !std::isfinite(gravity_) || gravity_ <= 0.0 ||
     !std::isfinite(planning_period_ms_) || planning_period_ms_ <= 0.0 ||
-    planning_period_ms_ > 100.0) {
+    planning_period_ms_ > 100.0 || !std::isfinite(detection_timeout_ms_) ||
+    detection_timeout_ms_ <= 0.0 || detection_timeout_ms_ > 200.0 ||
+    detection_required_frames_ == 0 || detection_required_frames_ > 20) {
     throw std::invalid_argument("invalid ballistic, planning, or A6 freshness parameters");
   }
+  DetectionFreshnessConfig detection_config;
+  detection_config.timeout_ns =
+    static_cast<std::uint64_t>(detection_timeout_ms_ * 1'000'000.0);
+  detection_config.required_consecutive_frames = detection_required_frames_;
+  detection_gate_ = std::make_unique<DetectionFreshnessGate>(detection_config);
   mpc_ = std::make_unique<MpcPlanner>(
     mpc_horizon_, mpc_dt_, limits, weights, trajectory_policy_.ttl_ms * 0.001);
   feedback_state_ = FeedbackStateEstimator(limits);
@@ -107,6 +118,9 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   RCLCPP_INFO(
     get_logger(), "Aim reference mode: %s (MPC settings apply at startup)",
     reference_mode_ == AimReferenceMode::LineOfSight ? "line_of_sight" : "ballistic");
+  RCLCPP_INFO(
+    get_logger(), "Detection gate: timeout %.1f ms, reacquire %zu frames",
+    detection_timeout_ms_, detection_required_frames_);
 
   // TF broadcaster
   timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
@@ -159,6 +173,9 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   target_sub_ = this->create_subscription<auto_aim_interfaces::msg::Target>(
     "/tracker/target", rclcpp::SensorDataQoS().keep_last(1),
     std::bind(&RMSerialDriver::receiveTarget, this, std::placeholders::_1));
+  detection_sub_ = this->create_subscription<auto_aim_interfaces::msg::Armors>(
+    "/detector/armors", rclcpp::SensorDataQoS().keep_last(1),
+    std::bind(&RMSerialDriver::receiveDetections, this, std::placeholders::_1));
   planning_timer_ = this->create_wall_timer(
     std::chrono::duration<double, std::milli>(planning_period_ms_),
     std::bind(&RMSerialDriver::planningLoop, this));
@@ -276,8 +293,41 @@ void RMSerialDriver::receiveData()
 
 void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr msg)
 {
-  std::lock_guard<std::mutex> lock(target_mutex_);
-  latest_target_ = std::move(msg);
+  bool reset_detection_gate = false;
+  {
+    std::lock_guard<std::mutex> lock(target_mutex_);
+    const bool was_tracking = latest_target_ && latest_target_->tracking;
+    const std::string previous_id = latest_target_ ? latest_target_->id : std::string{};
+    reset_detection_gate =
+      msg->tracking && (!was_tracking || previous_id != msg->id);
+    latest_target_ = std::move(msg);
+  }
+  if (reset_detection_gate) {
+    std::lock_guard<std::mutex> lock(detection_mutex_);
+    detection_gate_->reset();
+  }
+}
+
+void RMSerialDriver::receiveDetections(auto_aim_interfaces::msg::Armors::SharedPtr msg)
+{
+  bool matching_detection = false;
+  {
+    std::lock_guard<std::mutex> lock(target_mutex_);
+    if (latest_target_ && latest_target_->tracking && !latest_target_->id.empty()) {
+      for (const auto & armor : msg->armors) {
+        if (armor.number == latest_target_->id) {
+          matching_detection = true;
+          break;
+        }
+      }
+    }
+  }
+  const auto now_ns = static_cast<std::uint64_t>(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count());
+  std::lock_guard<std::mutex> lock(detection_mutex_);
+  detection_gate_->observe(matching_detection, now_ns);
 }
 
 void RMSerialDriver::planningLoop()
@@ -358,6 +408,31 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
     const double message_age = (this->now() - msg->header.stamp).seconds();
     try {
       if (msg->tracking && (msg->armors_num == 2 || msg->armors_num == 3 || msg->armors_num == 4)) {
+        const auto detection_now_ns = static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+        bool detection_ready = false;
+        std::size_t detection_frames = 0;
+        std::uint64_t detection_age_ns = 0;
+        {
+          std::lock_guard<std::mutex> lock(detection_mutex_);
+          detection_ready = detection_gate_->ready(detection_now_ns);
+          detection_frames = detection_gate_->consecutive_frames();
+          detection_age_ns = detection_gate_->age_ns(detection_now_ns);
+        }
+        if (!detection_ready) {
+          if (detection_frames < detection_required_frames_) {
+            throw std::domain_error("detection_reacquiring");
+          }
+          if (
+            detection_age_ns >
+            static_cast<std::uint64_t>(detection_timeout_ms_ * 1'000'000.0))
+          {
+            throw std::domain_error("detection_stale");
+          }
+          throw std::domain_error("detection_reacquiring");
+        }
         const auto age_error = target_age_error(message_age, trajectory_policy_);
         if (!age_error.empty()) {
           throw std::domain_error(age_error);

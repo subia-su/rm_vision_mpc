@@ -57,6 +57,8 @@ def generate_launch_description():
         ("mpc_planning_period_ms", "mpc.planning_period_ms", 10.0, float),
         ("aim_reference_mode", "aim.reference_mode", "ballistic", str),
         ("los_hold_tracked_armor", "aim.los_hold_tracked_armor", False, bool),
+        ("detection_freshness_timeout_ms", "aim.detection_freshness_timeout_ms", 60.0, float),
+        ("reacquire_required_frames", "aim.reacquire_required_frames", 3, int),
         ("mpc_angle_weight", "mpc.angle_weight", 30.0, float),
         ("mpc_speed_weight", "mpc.speed_weight", 0.8, float),
         ("mpc_acceleration_weight", "mpc.acceleration_weight", 0.04, float),

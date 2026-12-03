@@ -81,6 +81,11 @@ if(BUILD_TESTING)
   target_include_directories(aim_reference_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_compile_options(aim_reference_test PRIVATE -UNDEBUG)
   add_test(NAME aim_reference_test COMMAND aim_reference_test)
+  add_executable(detection_freshness_gate_test test/test_detection_freshness_gate.cpp)
+  target_include_directories(
+    detection_freshness_gate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_options(detection_freshness_gate_test PRIVATE -UNDEBUG)
+  add_test(NAME detection_freshness_gate_test COMMAND detection_freshness_gate_test)
   add_executable(serial_packet_stream_test
     test/test_packet_stream_standalone.cpp
     src/mpc_planner.cpp

@@ -87,9 +87,16 @@ inline std::vector<AimReference> build_reference_window(
     }
     return Point{x,y,z,selected};
   };
-  // A forward MPC window follows one physical armor. It must not differentiate
-  // a nearest-armor switch as though it were the target's angular velocity.
-  const int fixed=config.feedback_origin ? point_at(0.0,-1).armor : -1;
+  // Select one physical armor at the current reference time and hold that
+  // identity across the whole horizon. Re-selecting the nearest armor for every
+  // point can turn a plate switch into a false angular velocity/acceleration.
+  if (target.armors_num <= 0) {
+    throw std::invalid_argument("reference target has no armors");
+  }
+  const int fixed=point_at(0.0,-1).armor;
+  if (fixed < 0) {
+    throw std::domain_error("reference target armor selection failed");
+  }
   for (std::size_t k=0; k<config.horizon; ++k) {
     const double offset=config.feedback_origin ? (static_cast<double>(k)+1.0)*config.dt :
       (static_cast<double>(k)-static_cast<double>(config.horizon/2))*config.dt;
