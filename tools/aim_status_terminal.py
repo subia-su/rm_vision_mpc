@@ -9,6 +9,9 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import String
+from std_msgs.msg import Float64MultiArray
+from auto_aim_interfaces.msg import Armors, Target, YoloBoxes
+from tf2_msgs.msg import TFMessage
 from telemetry_health import ReceiptHealth, crc_status
 
 
@@ -40,6 +43,7 @@ class Status(Node):
         super().__init__('aim_readonly_terminal')
         self.last = None
         self.health = ReceiptHealth(timeout_ms=timeout_ms)
+        self.topic_receipts = {}
         self.plain = plain
         self.output = None
         if output is not None:
@@ -47,7 +51,43 @@ class Status(Node):
             self.output = output.open('x', encoding='utf-8', buffering=1)
         self.create_subscription(String, '/serial_driver/mpc_frame', self.frame,
                                  qos_profile_sensor_data)
+        self.create_subscription(YoloBoxes, '/detector/yolo_boxes', self.boxes,
+                                 qos_profile_sensor_data)
+        self.create_subscription(Armors, '/detector/armors', self.armors,
+                                 qos_profile_sensor_data)
+        self.create_subscription(Target, '/tracker/target', self.target,
+                                 qos_profile_sensor_data)
+        self.create_subscription(Float64MultiArray, '/serial_driver/trajectory', self.trajectory,
+                                 qos_profile_sensor_data)
+        self.create_subscription(TFMessage, '/tf', self.transforms,
+                                 qos_profile_sensor_data)
         self.create_timer(0.5, self.draw)
+
+    def receipt(self, topic, detail):
+        previous = self.topic_receipts.get(topic, {})
+        self.topic_receipts[topic] = {
+            'count': previous.get('count', 0) + 1,
+            'received_steady_ns': time.monotonic_ns(),
+            'detail': detail,
+        }
+
+    def boxes(self, msg):
+        self.receipt('/detector/yolo_boxes', f'识别框数量 {len(msg.boxes)}')
+
+    def armors(self, msg):
+        self.receipt('/detector/armors', f'装甲板结果数量 {len(msg.armors)}')
+
+    def target(self, msg):
+        self.receipt('/tracker/target', f'tracking 声明 {int(msg.tracking)}')
+
+    def trajectory(self, msg):
+        self.receipt('/serial_driver/trajectory', f'诊断字段数 {len(msg.data)}')
+
+    def transforms(self, msg):
+        matching = sum(t.header.frame_id == 'odom' and t.child_frame_id == 'gimbal_link'
+                       for t in msg.transforms)
+        if matching:
+            self.receipt('/tf:odom->gimbal_link', f'匹配的姿态变换 {matching}')
 
     def frame(self, msg):
         event = self.health.observe(msg.data)
@@ -62,9 +102,20 @@ class Status(Node):
         age = state['receipt_age_ms']
         age_text = f'{age:.0f} ms' if age is not None else '未观测'
         text = ['通信实时监控（只读）',
-                '本窗口 Ctrl+C 只退出监控。', '',
-                '诊断订阅状态: ' + STATE_LABELS[state['state']],
-                f"消息数: {state['received']}    可解析: {state['parsed']}    格式错误: {state['malformed']}",
+                '本窗口 Ctrl+C 只退出监控。', '', '已有话题接收情况']
+        now = time.monotonic_ns()
+        for topic in ('/detector/yolo_boxes', '/detector/armors', '/tracker/target',
+                      '/serial_driver/trajectory', '/tf:odom->gimbal_link'):
+            receipt = self.topic_receipts.get(topic)
+            if receipt is None:
+                text.append(topic + '  尚未收到')
+            else:
+                elapsed_ms = (now - receipt['received_steady_ns']) / 1e6
+                text.append(f"{topic}  消息 {receipt['count']}  最近 {elapsed_ms:.0f} ms  最后报告 {receipt['detail']}")
+        text += ['', '专用逐帧诊断话题 /serial_driver/mpc_frame',
+                f"当前发布者数量: {self.count_publishers('/serial_driver/mpc_frame')}",
+                '专用诊断订阅状态: ' + STATE_LABELS[state['state']],
+                f"专用诊断消息数: {state['received']}    可解析: {state['parsed']}    格式错误: {state['malformed']}",
                 '最近消息的本地接收年龄: ' + age_text,
                 f"序号重复: {report['sequence_duplicates']}    倒退观测: {report['sequence_backward_observations']}    未观测序号值: {report['sequence_values_unobserved']}",
                 '未观测序号值不能直接作为 USB/CAN 丢包数。',
@@ -127,7 +178,8 @@ def main():
     finally:
         if node.output is not None:
             node.output.close()
-        print(json.dumps(dict(node.health.report(), final_observer_state=node.health.snapshot()),
+        print(json.dumps(dict(node.health.report(), final_observer_state=node.health.snapshot(),
+                              topic_receipts=node.topic_receipts),
                          ensure_ascii=False), flush=True)
         node.destroy_node()
         if rclpy.ok():

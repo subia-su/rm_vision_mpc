@@ -4,7 +4,7 @@
 
 ## 运行
 
-在视觉微机的工程根目录执行以下命令。工具仅订阅 `/serial_driver/mpc_frame`，不打开 USB 设备，不创建控制发布者，也不启动视觉主程序。
+在视觉微机的工程根目录执行以下命令。工具订阅已有 ROS 诊断话题，记录消息的接收情况。
 
 ```bash
 cd /home/rm/rm_vision_mpc/rm_vision
@@ -14,6 +14,12 @@ python3 tools/aim_status_terminal.py --output logs/readonly-health/session.jsonl
 ```
 
 日志文件使用独占创建方式。重开记录时使用新文件名，已有文件不会被覆盖。终端 Ctrl+C 只结束观察程序。
+
+窗口上半部分显示 `/detector/yolo_boxes`、`/detector/armors`、`/tracker/target`、`/serial_driver/trajectory` 和 `/tf` 中 odom 到 gimbal_link 变换的接收计数、最近接收年龄与最后报告的数量。tracking 直接显示消息中的声明。数量和 tracking 都带有最后接收年龄，历史值是否仍有时效需结合该年龄查看。
+
+窗口下半部分独立显示专用 `/serial_driver/mpc_frame` 的发布者数量和接收状态。识别话题有消息而专用诊断没有发布者时，两种状态会同时显示。专用诊断消息数为零，不能据此推断识别节点或整个程序停止。
+
+JSONL 输出保存专用逐帧诊断。其他话题的接收概况显示在终端输出和退出摘要中。它们采用各自的接收计数，互不刷新对方的新鲜度。
 
 显示的接收状态包括尚未收到、收到主机有效声明、收到主机无效声明、观察端计时过期、诊断格式异常和订阅超时。`--timeout-ms` 默认 200，只决定监控显示，不会改变固件 TTL、控制或协议。
 
