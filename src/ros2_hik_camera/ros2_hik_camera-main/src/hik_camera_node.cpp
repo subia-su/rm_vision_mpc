@@ -1,16 +1,16 @@
 #include "MvCameraControl.h"
 // ROS
+#include <algorithm>
 #include <camera_info_manager/camera_info_manager.hpp>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <image_transport/image_transport.hpp>
 #include <rclcpp/logging.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/utilities.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
-
-#include <algorithm>
-#include <chrono>
-#include <cstdint>
 #include <stdexcept>
 #include <thread>
 
@@ -57,8 +57,7 @@ public:
     if (MV_OK != nRet) {
       throw std::runtime_error("Failed to read camera image info after ROI configuration");
     }
-    image_msg_.data.reserve(
-      static_cast<size_t>(img_info_.nHeightMax) * img_info_.nWidthMax * 3);
+    image_msg_.data.reserve(static_cast<size_t>(img_info_.nHeightMax) * img_info_.nWidthMax * 3);
 
     // Load camera info
     camera_name_ = this->declare_parameter("camera_name", "narrow_stereo");
@@ -75,8 +74,7 @@ public:
 
     if (
       camera_info_msg_.width != img_info_.nWidthValue ||
-      camera_info_msg_.height != img_info_.nHeightValue)
-    {
+      camera_info_msg_.height != img_info_.nHeightValue) {
       RCLCPP_WARN(
         this->get_logger(),
         "Camera info is %ux%u but camera output is %ux%u; recalibrate or fix ROI",
@@ -119,8 +117,8 @@ public:
           const int convert_ret = MV_CC_ConvertPixelType(camera_handle_, &convert_param_);
           if (MV_OK != convert_ret) {
             RCLCPP_WARN_THROTTLE(
-              this->get_logger(), *this->get_clock(), 1000,
-              "Pixel conversion failed! nRet: [%x]", convert_ret);
+              this->get_logger(), *this->get_clock(), 1000, "Pixel conversion failed! nRet: [%x]",
+              convert_ret);
             MV_CC_FreeImageBuffer(camera_handle_, &out_frame);
             continue;
           }
@@ -172,27 +170,28 @@ private:
     int height = this->declare_parameter("height", static_cast<int>(img_info_.nHeightValue));
     int offset_x = this->declare_parameter("offset_x", -1);
     int offset_y = this->declare_parameter("offset_y", -1);
-    int sensor_width = this->declare_parameter(
-      "sensor_width", static_cast<int>(img_info_.nWidthMax));
-    int sensor_height = this->declare_parameter(
-      "sensor_height", static_cast<int>(img_info_.nHeightMax));
+    int sensor_width =
+      this->declare_parameter("sensor_width", static_cast<int>(img_info_.nWidthMax));
+    int sensor_height =
+      this->declare_parameter("sensor_height", static_cast<int>(img_info_.nHeightMax));
     configureRoi(width, height, offset_x, offset_y, sensor_width, sensor_height);
 
     MV_CC_GetFloatValue(camera_handle_, "AcquisitionFrameRate", &f_value);
-    double frame_rate = this->declare_parameter("frame_rate", static_cast<double>(f_value.fCurValue));
+    double frame_rate =
+      this->declare_parameter("frame_rate", static_cast<double>(f_value.fCurValue));
     if (frame_rate <= 0.0) {
       throw std::invalid_argument("frame_rate must be greater than zero");
     }
     int ret = MV_CC_SetBoolValue(camera_handle_, "AcquisitionFrameRateEnable", true);
     if (MV_OK != ret) {
       throw std::runtime_error(
-              "Failed to enable AcquisitionFrameRate, status = " + std::to_string(ret));
+        "Failed to enable AcquisitionFrameRate, status = " + std::to_string(ret));
     }
-    ret = MV_CC_SetFloatValue(
-      camera_handle_, "AcquisitionFrameRate", static_cast<float>(frame_rate));
+    ret =
+      MV_CC_SetFloatValue(camera_handle_, "AcquisitionFrameRate", static_cast<float>(frame_rate));
     if (MV_OK != ret) {
       throw std::runtime_error(
-              "Failed to set AcquisitionFrameRate, status = " + std::to_string(ret));
+        "Failed to set AcquisitionFrameRate, status = " + std::to_string(ret));
     }
     MV_CC_GetFloatValue(camera_handle_, "AcquisitionFrameRate", &f_value);
     RCLCPP_INFO(this->get_logger(), "Frame rate: %.2f", f_value.fCurValue);
@@ -213,13 +212,10 @@ private:
   }
 
   void configureRoi(
-    int width, int height, int requested_offset_x, int requested_offset_y,
-    int sensor_width, int sensor_height)
+    int width, int height, int requested_offset_x, int requested_offset_y, int sensor_width,
+    int sensor_height)
   {
-    if (
-      sensor_width <= 0 || sensor_height <= 0 || width > sensor_width ||
-      height > sensor_height)
-    {
+    if (sensor_width <= 0 || sensor_height <= 0 || width > sensor_width || height > sensor_height) {
       throw std::invalid_argument("ROI must fit within the configured sensor dimensions");
     }
 
@@ -229,30 +225,26 @@ private:
     MVCC_INTVALUE_EX offset_y_range{};
 
     auto get_range = [this](const char * feature, MVCC_INTVALUE_EX & range) {
-        const int ret = MV_CC_GetIntValueEx(camera_handle_, feature, &range);
-        if (MV_OK != ret) {
-          throw std::runtime_error(
-                  "Failed to read camera feature " + std::string(feature) +
-                  ", status = " + std::to_string(ret));
-        }
-      };
+      const int ret = MV_CC_GetIntValueEx(camera_handle_, feature, &range);
+      if (MV_OK != ret) {
+        throw std::runtime_error(
+          "Failed to read camera feature " + std::string(feature) +
+          ", status = " + std::to_string(ret));
+      }
+    };
     auto align_down = [](int64_t value, int64_t increment) {
-        if (increment <= 1) {
-          return value;
-        }
-        return value - value % increment;
-      };
+      if (increment <= 1) {
+        return value;
+      }
+      return value - value % increment;
+    };
     auto validate = [](int64_t value, const MVCC_INTVALUE_EX & range, const char * feature) {
-        if (
-          value < range.nMin || value > range.nMax ||
-          (range.nInc > 1 && value % range.nInc != 0))
-        {
-          throw std::invalid_argument(
-                  std::string(feature) + " must be within [" +
-                  std::to_string(range.nMin) + ", " + std::to_string(range.nMax) +
-                  "] and a multiple of " + std::to_string(range.nInc));
-        }
-      };
+      if (value < range.nMin || value > range.nMax || (range.nInc > 1 && value % range.nInc != 0)) {
+        throw std::invalid_argument(
+          std::string(feature) + " must be within [" + std::to_string(range.nMin) + ", " +
+          std::to_string(range.nMax) + "] and a multiple of " + std::to_string(range.nInc));
+      }
+    };
 
     get_range("Width", width_range);
     get_range("Height", height_range);
@@ -308,19 +300,17 @@ private:
     const int64_t final_offset_y = requested_offset_y < 0 ? center_y : requested_offset_y;
     if (
       final_offset_x < 0 || final_offset_x > max_offset_x ||
-      (offset_x_range.nInc > 1 && final_offset_x % offset_x_range.nInc != 0))
-    {
+      (offset_x_range.nInc > 1 && final_offset_x % offset_x_range.nInc != 0)) {
       throw std::invalid_argument(
-              "offset_x must be within [0, " + std::to_string(max_offset_x) +
-              "] and a multiple of " + std::to_string(offset_x_range.nInc));
+        "offset_x must be within [0, " + std::to_string(max_offset_x) + "] and a multiple of " +
+        std::to_string(offset_x_range.nInc));
     }
     if (
       final_offset_y < 0 || final_offset_y > max_offset_y ||
-      (offset_y_range.nInc > 1 && final_offset_y % offset_y_range.nInc != 0))
-    {
+      (offset_y_range.nInc > 1 && final_offset_y % offset_y_range.nInc != 0)) {
       throw std::invalid_argument(
-              "offset_y must be within [0, " + std::to_string(max_offset_y) +
-              "] and a multiple of " + std::to_string(offset_y_range.nInc));
+        "offset_y must be within [0, " + std::to_string(max_offset_y) + "] and a multiple of " +
+        std::to_string(offset_y_range.nInc));
     }
 
     ret = MV_CC_SetIntValueEx(camera_handle_, "OffsetX", final_offset_x);
@@ -341,9 +331,8 @@ private:
     get_range("OffsetX", actual_offset_x);
     get_range("OffsetY", actual_offset_y);
     RCLCPP_INFO(
-      this->get_logger(), "ROI: %ldx%ld offset=(%ld,%ld)",
-      actual_width.nCurValue, actual_height.nCurValue, actual_offset_x.nCurValue,
-      actual_offset_y.nCurValue);
+      this->get_logger(), "ROI: %ldx%ld offset=(%ld,%ld)", actual_width.nCurValue,
+      actual_height.nCurValue, actual_offset_x.nCurValue, actual_offset_y.nCurValue);
   }
 
   rcl_interfaces::msg::SetParametersResult parametersCallback(
@@ -352,7 +341,28 @@ private:
     rcl_interfaces::msg::SetParametersResult result;
     result.successful = true;
     for (const auto & param : parameters) {
-      if (param.get_name() == "exposure_time") {
+      if (param.get_name() == "frame_rate") {
+        const double requested = param.as_double();
+        if (!std::isfinite(requested) || requested <= 0.0) {
+          result.successful = false;
+          result.reason = "Frame rate must be finite and greater than zero";
+          continue;
+        }
+        int status = MV_CC_SetBoolValue(camera_handle_, "AcquisitionFrameRateEnable", true);
+        if (MV_OK == status) {
+          status = MV_CC_SetFloatValue(
+            camera_handle_, "AcquisitionFrameRate", static_cast<float>(requested));
+        }
+        if (MV_OK != status) {
+          result.successful = false;
+          result.reason = "Failed to set frame rate, status = " + std::to_string(status);
+          continue;
+        }
+        MVCC_FLOATVALUE actual{};
+        if (MV_OK == MV_CC_GetFloatValue(camera_handle_, "AcquisitionFrameRate", &actual)) {
+          RCLCPP_INFO(this->get_logger(), "Frame rate changed to %.2f", actual.fCurValue);
+        }
+      } else if (param.get_name() == "exposure_time") {
         int status = MV_CC_SetFloatValue(camera_handle_, "ExposureTime", param.as_int());
         if (MV_OK != status) {
           result.successful = false;
