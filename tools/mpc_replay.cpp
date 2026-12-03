@@ -57,6 +57,7 @@ int main(int argc,char ** argv)
         f.reference_initial.yaw_speed=number();f.reference_initial.pitch_speed=number();
         f.reference_carried=integer();
       }
+      if(index<tokens.size()) {f.config.los_hold_tracked_armor=integer();}
       if (index!=tokens.size()) {throw std::invalid_argument("extra replay columns");}
       if (replan) {
         if (last_origin && (f.origin_steady_ns<=last_origin ||

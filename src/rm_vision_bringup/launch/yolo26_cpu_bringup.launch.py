@@ -56,6 +56,7 @@ def generate_launch_description():
         ("mpc_frame_diagnostics", "diagnostics.mpc_frame", False, bool),
         ("mpc_reference_progression", "mpc.reference_progression", False, bool),
         ("aim_reference_mode", "aim.reference_mode", "ballistic", str),
+        ("los_hold_tracked_armor", "aim.los_hold_tracked_armor", False, bool),
         ("mpc_angle_weight", "mpc.angle_weight", 30.0, float),
         ("mpc_speed_weight", "mpc.speed_weight", 0.8, float),
         ("mpc_acceleration_weight", "mpc.acceleration_weight", 0.04, float),

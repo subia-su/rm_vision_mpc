@@ -40,6 +40,10 @@ rclcpp_components_register_node(${PROJECT_NAME}
 
 if(BUILD_TESTING)
   enable_testing()
+  add_executable(los_hold_reference_test test/test_los_hold.cpp src/mpc_planner.cpp)
+  target_include_directories(los_hold_reference_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_options(los_hold_reference_test PRIVATE -UNDEBUG)
+  add_test(NAME los_hold_reference_test COMMAND los_hold_reference_test)
   add_executable(mpc_reference_state_test test/test_mpc_reference_state.cpp src/mpc_planner.cpp)
   target_include_directories(mpc_reference_state_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_compile_options(mpc_reference_state_test PRIVATE -UNDEBUG)

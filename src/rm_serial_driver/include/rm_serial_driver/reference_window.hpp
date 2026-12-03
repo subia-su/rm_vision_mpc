@@ -19,6 +19,7 @@ struct ReferenceConfig
   double dt=.01, delay=.03, bullet_speed=25, gravity=9.80665;
   AimReferenceMode mode=AimReferenceMode::Ballistic;
   bool feedback_origin=false;
+  bool los_hold_tracked_armor=false; // Explicit bench mode; disabled by default.
 };
 struct ReferenceTrace {std::vector<int> armor_indices;};
 
@@ -32,6 +33,26 @@ inline std::vector<AimReference> build_reference_window(
   std::vector<AimReference> reference;
   reference.reserve(config.horizon);
   if (trace) {trace->armor_indices.clear(); trace->armor_indices.reserve(config.horizon);}
+  if (config.los_hold_tracked_armor) {
+    if (config.mode!=AimReferenceMode::LineOfSight || !config.feedback_origin) {
+      throw std::invalid_argument("held LOS requires line_of_sight and feedback-origin execution");
+    }
+    // Tracker::getArmorPositionFromState: index zero is the currently tracked
+    // armor. This bench mode holds this frame's LOS across the optimization
+    // horizon; it neither selects another armor nor extrapolates its orbit.
+    // Every fresh target frame replaces it. TTL/revocation remain caller-owned.
+    for (double v : {target.x,target.y,target.z,target.vx,target.vy,target.vz,
+      target.yaw,target.v_yaw,target.radius_1,target.radius_2,target.dz,message_age}) {
+      if (!std::isfinite(v)) {throw std::domain_error("non-finite held LOS target");}
+    }
+    if (target.radius_1<0 || message_age<0) {throw std::domain_error("invalid held LOS target");}
+    const auto aim=make_aim_reference(target.x-target.radius_1*std::cos(target.yaw),
+      target.y-target.radius_1*std::sin(target.yaw),target.z,config.mode,
+      config.bullet_speed,config.gravity);
+    reference.assign(config.horizon,aim);
+    if (trace) {trace->armor_indices.assign(config.horizon,0);}
+    return reference;
+  }
   struct Point {double x,y,z; int armor;};
   const auto point_at = [&](double offset,int forced) {
     double flight=0, x=0, y=0, z=0;

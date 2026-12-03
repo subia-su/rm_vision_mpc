@@ -99,6 +99,7 @@ private:
   FeedbackStateEstimator feedback_state_;
   ReferenceState reference_state_;
   bool reference_progression_enabled_=false;
+  bool los_hold_tracked_armor_=false;
   std::uint64_t reference_port_revision_=0;
   bool mpc_frame_enabled_ = false;
   std::string diagnostic_run_id_;

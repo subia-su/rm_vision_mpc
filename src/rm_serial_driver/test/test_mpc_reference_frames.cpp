@@ -3,7 +3,7 @@
 #include "rm_serial_driver/reference_state.hpp"
 #include "rm_serial_driver/trajectory_packet.hpp"
 using namespace rm_serial_driver;
-int main()
+int main(int argc,char **)
 {
  MpcPlanner planner(100,.01,{},{});ReferenceState progression;
  for(unsigned i=0;i<96;i++) {
@@ -11,7 +11,8 @@ int main()
   f.origin_steady_ns=1000000000ULL+i*22000000ULL+(i>=80?61000000ULL:0);
   if(i==80){planner.reset();progression.reset();}
   f.target_id="3";f.tracking=i!=50;f.config.mode=AimReferenceMode::LineOfSight;
-  f.config.feedback_origin=true;f.reference_progression=true;f.target.armors_num=4;
+  f.config.feedback_origin=true;f.config.los_hold_tracked_armor=argc>1;
+  f.reference_progression=true;f.target.armors_num=4;
   f.target.x=3;f.target.y=i>=20&&i<30?-2.:1.;f.target.z=.8;
   f.target.radius_1=.3;f.target.radius_2=.26;
   f.initial_ready=i!=60;f.initial={.1,-.06,0,0};

@@ -16,7 +16,7 @@ source "$root/install/setup.bash"
 source "$root/install/servo_stage/local_setup.bash"
 set -u
 cd "$root"
-echo "PAIRED CANDIDATE: reference progression ON; keep S until reception is verified."
+echo "PAIRED CANDIDATE: reference progression ON, held tracked-armor LOS; keep S until direction is verified."
 exec ros2 launch rm_vision_bringup yolo26_cpu_bringup.launch.py \
   aim_reference_mode:=line_of_sight mpc_frame_diagnostics:=true \
-  mpc_reference_progression:=true "$@"
+  mpc_reference_progression:=true los_hold_tracked_armor:=true "$@"

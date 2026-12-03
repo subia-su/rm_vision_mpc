@@ -85,7 +85,8 @@ inline std::string frame_json(const MpcFrameDiagnostics & f)
    <<",\"pitch_min\":"<<json_number(p.pitch_min)<<",\"pitch_max\":"<<json_number(p.pitch_max)
    <<",\"target_timeout_ms\":"<<json_number(p.target_timeout_ms)
    <<",\"feedback_origin\":"<<(c.feedback_origin?"true":"false")
-   <<",\"reference_progression\":"<<(f.reference_progression?"true":"false")<<"},";
+   <<",\"reference_progression\":"<<(f.reference_progression?"true":"false")
+   <<",\"los_hold_tracked_armor\":"<<(c.los_hold_tracked_armor?"true":"false")<<"},";
   s<<"\"initial_state\":";
   if (f.initial_ready) {
     s<<'['<<json_number(f.initial.yaw)<<','<<json_number(f.initial.pitch)<<','

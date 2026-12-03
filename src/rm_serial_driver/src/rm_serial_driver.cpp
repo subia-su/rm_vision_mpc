@@ -49,6 +49,12 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     std::chrono::steady_clock::now().time_since_epoch()).count());
   reference_mode_ = parse_reference_mode(
     declare_parameter<std::string>("aim.reference_mode", "ballistic", startup_only));
+  los_hold_tracked_armor_=declare_parameter("aim.los_hold_tracked_armor",false,startup_only);
+  if (los_hold_tracked_armor_ && reference_mode_!=AimReferenceMode::LineOfSight) {
+    throw std::invalid_argument("aim.los_hold_tracked_armor requires line_of_sight mode");
+  }
+  RCLCPP_INFO(get_logger(),"LOS tracked-armor hold: %s (bench reference; no orbit forecast)",
+    los_hold_tracked_armor_?"ON":"OFF");
 
   mpc_horizon_ = static_cast<std::size_t>(declare_parameter<int>("mpc.horizon", 100, startup_only));
   mpc_dt_ = declare_parameter("mpc.dt", 0.01, startup_only);
@@ -247,6 +253,7 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
       msg->radius_1, msg->radius_2, msg->dz, msg->armors_num};
     frame.config = {mpc_horizon_, mpc_dt_, system_delay_, bullet_speed_, gravity_, reference_mode_};
     frame.config.feedback_origin = true;
+    frame.config.los_hold_tracked_armor=los_hold_tracked_armor_;
     {
       std::lock_guard<std::mutex> lock(feedback_mutex_);
       reference_origin = std::chrono::steady_clock::now();

@@ -207,8 +207,26 @@ class ReferenceReplayTests(unittest.TestCase):
                             '-I'+str(package/'include'),str(package/'test/test_mpc_reference_frames.cpp'),
                             str(package/'src/mpc_planner.cpp'),str(package/'src/crc.cpp'),'-o',str(exe)],check=True)
             p=subprocess.run([str(exe)],capture_output=True,text=True,check=True)
+            held=subprocess.run([str(exe),'--hold-los'],capture_output=True,text=True,check=True)
         cls.frames=[json.loads(line) for line in p.stdout.splitlines()]
+        cls.hold_frames=[json.loads(line) for line in held.stdout.splitlines()]
         cls.results=replay(cls.frames)
+
+    def test_held_los_actual_cpp_frames_replay_exactly(self):
+        self.assertEqual(len(self.hold_frames),96)
+        self.assertTrue(all(f['config']['los_hold_tracked_armor'] for f in self.hold_frames))
+        self.assertEqual(compare_frames(self.hold_frames,replay(self.hold_frames)),[])
+
+    def test_held_los_only_tracks_current_plate_in_each_horizon(self):
+        for f in self.hold_frames:
+            if f['reference']:
+                self.assertEqual(set(f['armor_indices']),{0})
+                self.assertTrue(all(ref==f['reference'][0] for ref in f['reference']))
+
+    def test_held_los_preserves_revoke_and_reference_bounds(self):
+        from check_feedback_output import inspect
+        self.assertEqual(inspect(self.hold_frames)['errors'],[])
+        for i in [50,60,70]:self.assertFalse(self.hold_frames[i]['wire']['valid'])
 
     def test_schema3_cpp_frames_are_recordable(self):
         analyzer=FrameAnalyzer()

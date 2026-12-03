@@ -31,7 +31,7 @@ def request(f):
     seed=f.get('reference_initial')
     values += [int(c.get('reference_progression', False)), int(seed is not None)]
     values += seed if seed is not None else [0.,0.,0.,0.]
-    values += [int(f.get('reference_carried',False))]
+    values += [int(f.get('reference_carried',False)), int(c.get('los_hold_tracked_armor',False))]
     return ' '.join('nan' if v is None else str(v) for v in values)
 
 

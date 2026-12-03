@@ -64,3 +64,7 @@ bash tools/start_servo_reference.sh
 ## 2026-12-03 live diagnostic recorder compatibility
 
 The paired candidate emits schema3. The read-only FrameAnalyzer still accepted only schema1/2, so the recorder rejected new frames before saving them. It now accepts schema3 with the same scalar and continuity fields. Three added tests cover schema2/3 scalar parity, unknown-version rejection, and recording all 96 real C++ schema3 fixture frames. `python3 tools/test_mpc_frame_tools.py`: 30/30 passed. This changes no planner, control gains, A6/5A bytes, or firmware. The visible candidate launch and target recorder are running; S-mode reception is verified separately and does not validate motor motion.
+
+## Latest hardware result and held-LOS follow-up
+
+The real C trial failed motion acceptance. The launch is paused and both MCUs were rechecked in S, Yaw output zero. Cross-frame virtual armor switching is confirmed; a built, offline-tested held-current-armor LOS baseline is now explicit in the paired launcher. No sign/gain changed and no new C trial has run. See [held-LOS baseline and evidence](los_hold_bench_20261203.md).
