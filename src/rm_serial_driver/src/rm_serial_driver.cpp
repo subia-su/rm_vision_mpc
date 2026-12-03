@@ -44,6 +44,7 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   startup_only.read_only = true;
   startup_only.description = "Startup-only; change YAML/launch arguments and restart serial_driver";
   mpc_frame_enabled_ = declare_parameter("diagnostics.mpc_frame", false, startup_only);
+  reference_progression_enabled_ = declare_parameter("mpc.reference_progression", false, startup_only);
   diagnostic_run_id_ = std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
     std::chrono::steady_clock::now().time_since_epoch()).count());
   reference_mode_ = parse_reference_mode(
@@ -87,6 +88,9 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   mpc_ = std::make_unique<MpcPlanner>(mpc_horizon_, mpc_dt_, limits, weights,
     trajectory_policy_.ttl_ms*0.001);
   feedback_state_ = FeedbackStateEstimator(limits);
+  reference_state_ = ReferenceState(limits,static_cast<std::uint64_t>(trajectory_policy_.ttl_ms)*1000000ULL);
+  RCLCPP_INFO(get_logger(), "Reference progression: %s (requires matching MCU C-entry governor)",
+    reference_progression_enabled_ ? "ON" : "OFF");
   RCLCPP_INFO(get_logger(), "Aim reference mode: %s (MPC settings apply at startup)",
     reference_mode_ == AimReferenceMode::LineOfSight ? "line_of_sight" : "ballistic");
 
@@ -234,6 +238,10 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
   try {
     auto reference_origin = std::chrono::steady_clock::now();
     MpcFrameDiagnostics frame;
+    frame.reference_progression=reference_progression_enabled_;
+    if (reference_port_revision_!=observed_revision) {
+      mpc_->reset();reference_state_.reset();reference_port_revision_=observed_revision;
+    }
     frame.target = {msg->position.x, msg->position.y, msg->position.z,
       msg->velocity.x, msg->velocity.y, msg->velocity.z, msg->yaw, msg->v_yaw,
       msg->radius_1, msg->radius_2, msg->dz, msg->armors_num};
@@ -255,7 +263,7 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
     const auto origin_ns = static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(reference_origin.time_since_epoch()).count());
     if (last_plan_origin_ns_ && origin_ns-last_plan_origin_ns_>
-      static_cast<std::uint64_t>(trajectory_policy_.ttl_ms)*1000000ULL) {mpc_->reset();}
+      static_cast<std::uint64_t>(trajectory_policy_.ttl_ms)*1000000ULL) {mpc_->reset();reference_state_.reset();}
     last_plan_origin_ns_ = origin_ns;
     frame.previous_control = mpc_->control_history();
     if (mpc_frame_enabled_) {
@@ -286,7 +294,11 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
         if (mpc_frame_enabled_) {frame.reference = reference;}
         reference_yaw = reference.front().yaw;
         reference_pitch = reference.front().pitch;
-        const PlannedState plan = mpc_->solve(reference, frame.initial);
+        frame.reference_initial=reference_progression_enabled_?
+          reference_state_.seed(origin_ns,frame.initial):frame.initial;
+        frame.reference_initial_ready=true;
+        frame.reference_carried=reference_progression_enabled_ && reference_state_.carried();
+        const PlannedState plan = mpc_->solve(reference, frame.reference_initial);
         if (mpc_frame_enabled_) {frame.plan = plan; frame.plan_ready = true;}
         command.valid = true;
         command.yaw = static_cast<float>(plan.yaw);
@@ -298,19 +310,28 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
         planner_status = reference_mode_ == AimReferenceMode::LineOfSight ?
           "ok_line_of_sight_world_pitch" : "ok_world_pitch";
       } else {
-        mpc_->reset();
+        mpc_->reset();reference_state_.reset();
         if (msg->tracking) {planner_status = "invalid_armor_count";}
       }
     } catch (const std::logic_error & ex) {
       // Always send a newer valid=0 to revoke the MCU's previous reference.
       revoke_trajectory(command);
-      mpc_->reset();
+      mpc_->reset();reference_state_.reset();
       planner_status = ex.what();
     }
     const double elapsed_ms = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - reference_origin).count();
     const auto contract_error = finalize_world_trajectory(command, trajectory_policy_, elapsed_ms);
-    if (!contract_error.empty()) {planner_status = contract_error; mpc_->reset();}
+    if (!contract_error.empty()) {planner_status = contract_error; mpc_->reset();reference_state_.reset();}
+    ReferenceState next_reference=reference_state_;
+    if(reference_progression_enabled_ && command.valid) {
+      try {
+        next_reference.commit(origin_ns,{command.yaw,command.pitch,command.yaw_speed,
+          command.pitch_speed,command.yaw_acc,command.pitch_acc});
+      } catch(const std::logic_error & ex) {
+        revoke_trajectory(command);planner_status=ex.what();mpc_->reset();reference_state_.reset();
+      }
+    }
     const auto packed = pack_trajectory(command);
     const std::vector<uint8_t> data(packed.begin(), packed.end());
 
@@ -318,6 +339,9 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
       return serial_driver_->port()->send(remaining);
     });
 
+    if (reference_progression_enabled_ && command.valid) {
+      reference_state_=next_reference; // Advance only after a complete successful write.
+    } else {reference_state_.reset();}
     std_msgs::msg::Float64MultiArray trajectory_debug;
     trajectory_debug.data = {
       command.valid ? 1.0 : 0.0,
@@ -360,10 +384,12 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
       }
     }
   } catch (const std::logic_error & ex) {
+    reference_state_.reset();mpc_->reset();
     // Errors outside planning/contract validation still leave MCU expiry active.
     RCLCPP_ERROR_THROTTLE(
       get_logger(), *get_clock(), 1000, "Rejected target packet: %s", ex.what());
   } catch (const std::exception & ex) {
+    reference_state_.reset();mpc_->reset();
     RCLCPP_ERROR(get_logger(), "Error while sending data: %s", ex.what());
     reopenPort(observed_revision);
   }

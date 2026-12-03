@@ -40,6 +40,10 @@ rclcpp_components_register_node(${PROJECT_NAME}
 
 if(BUILD_TESTING)
   enable_testing()
+  add_executable(mpc_reference_state_test test/test_mpc_reference_state.cpp src/mpc_planner.cpp)
+  target_include_directories(mpc_reference_state_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_options(mpc_reference_state_test PRIVATE -UNDEBUG)
+  add_test(NAME mpc_reference_state_test COMMAND mpc_reference_state_test)
   add_executable(mpc_feedback_origin_test test/test_mpc_feedback_origin.cpp src/mpc_planner.cpp)
   target_include_directories(mpc_feedback_origin_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_compile_options(mpc_feedback_origin_test PRIVATE -UNDEBUG)

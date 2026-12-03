@@ -1,5 +1,7 @@
 # rm_vision
 
+2026-12-03：C档参考推进配套候选已完成离线验证，尚未通过实车运动验收。使用说明和版本要求见 [配套修复](docs/servo_reference_fix_20261203.md)。
+
 查看当前进程和波形：[可见日志、实时监控与前台启动](docs/visible_aim_monitor.md)。当前 C 档已复现参考推进不足，运动尚未通过验收。
 
 2026-12-03：当前状态起点 MPC 与下位机 Yaw 坐标接口修复已完成构建和 S 档验证；C 档运动尚待验收。入口统一为 `tools/start_mpc_feedback.sh`，详见 [修复与验收说明](docs/mpc_feedback_origin_fix.md)。

@@ -176,5 +176,47 @@ class FeedbackReplayTests(unittest.TestCase):
         self.assertTrue(all(not self.frames[i]['wire']['valid'] for i in [3,4,5]))
 
 
+
+class ReferenceReplayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        package=ROOT/'src/rm_serial_driver'
+        with tempfile.TemporaryDirectory() as folder:
+            exe=Path(folder)/'fixture'
+            subprocess.run(['g++','-O2','-std=c++14','-Wall','-Wextra','-Werror',
+                            '-I'+str(package/'include'),str(package/'test/test_mpc_reference_frames.cpp'),
+                            str(package/'src/mpc_planner.cpp'),str(package/'src/crc.cpp'),'-o',str(exe)],check=True)
+            p=subprocess.run([str(exe)],capture_output=True,text=True,check=True)
+        cls.frames=[json.loads(line) for line in p.stdout.splitlines()]
+        cls.results=replay(cls.frames)
+
+    def test_schema3_exact_wire_replay(self):
+        self.assertEqual(len(self.frames),96)
+        self.assertTrue(all(f['schema']==3 for f in self.frames))
+        self.assertEqual(compare_frames(self.frames,self.results),[])
+
+    def test_counterfactual_uses_same_reference_history_as_fixture(self):
+        self.assertEqual(compare_frames(self.frames,replay(self.frames,replan_reference=True)),[])
+
+    def test_reference_moves_while_measured_motor_stays_fixed(self):
+        self.assertTrue(all(f['initial_state'] in ([.1,-.06,0,0],None) for f in self.frames))
+        self.assertGreater(abs(self.frames[19]['plan'][0]-.1),.02)
+        self.assertGreater(abs(self.frames[19]['plan'][1]+.06),.02)
+
+    def test_loss_warmup_expiry_and_long_gap_reseed_from_measurement(self):
+        for i in [0,51,61,71,80]:
+            self.assertFalse(self.frames[i]['reference_carried'])
+            self.assertEqual(self.frames[i]['reference_initial'],self.frames[i]['initial_state'])
+        for i in [50,60,70]:self.assertFalse(self.frames[i]['wire']['valid'])
+
+    def test_reference_bounds_and_history_independently_checked(self):
+        from check_feedback_output import inspect
+        self.assertEqual(inspect(self.frames)['errors'],[])
+        bad=copy.deepcopy(self.frames)
+        bad[4]['reference_initial'][0]+=.1
+        bad[4]['plan'][0]+=.1
+        reasons=[x['reason'] for x in inspect(bad)['errors']]
+        self.assertIn('reference_seed_history_mismatch',reasons)
+
 if __name__=='__main__':
     unittest.main(verbosity=2)

@@ -5,11 +5,14 @@
 #include <vector>
 #include "rm_serial_driver/mpc_frame_diagnostics.hpp"
 #include "rm_serial_driver/feedback_state.hpp"
+#include "rm_serial_driver/reference_state.hpp"
 #include "rm_serial_driver/trajectory_packet.hpp"
 using namespace rm_serial_driver;
 int main(int argc,char ** argv)
 {
-  const bool replan=argc>1 && std::string(argv[1])=="--replan-feedback";
+  const bool reference_replan=argc>1 && std::string(argv[1])=="--replan-reference";
+  const bool replan=reference_replan || (argc>1 && std::string(argv[1])=="--replan-feedback");
+  ReferenceState progression;
   FeedbackStateEstimator estimator;
   MpcControlHistory history;
   std::uint64_t last_feedback=0,last_origin=0;
@@ -48,21 +51,30 @@ int main(int argc,char ** argv)
       f.origin_steady_ns=integer();f.feedback.available=integer();
       f.feedback.counter=integer();f.feedback.received_steady_ns=integer();
       f.feedback.yaw=number();f.feedback.pitch=number();
+      if(index<tokens.size()) {
+        f.reference_progression=integer();f.reference_initial_ready=integer();
+        f.reference_initial.yaw=number();f.reference_initial.pitch=number();
+        f.reference_initial.yaw_speed=number();f.reference_initial.pitch_speed=number();
+        f.reference_carried=integer();
+      }
       if (index!=tokens.size()) {throw std::invalid_argument("extra replay columns");}
       if (replan) {
         if (last_origin && (f.origin_steady_ns<=last_origin ||
           f.origin_steady_ns-last_origin>static_cast<std::uint64_t>(f.policy.ttl_ms)*1000000ULL)) {
-          history={};
+          history={};progression.reset();
         }
-        if (f.feedback.available && f.feedback.counter!=last_feedback) {
+        if (!reference_replan && f.feedback.available && f.feedback.counter!=last_feedback) {
           estimator.add(f.feedback.received_steady_ns,f.feedback.yaw,f.feedback.pitch);
           last_feedback=f.feedback.counter;
         }
         f.config.feedback_origin=true;f.previous_control=history;
+        if (!reference_replan) {
         f.initial_ready=false;f.initial_error.clear();
         try {f.initial=estimator.at(f.origin_steady_ns);f.initial_ready=true;
           f.raw_initial=estimator.raw_fit();f.initial_model_limited=estimator.model_limited();}
         catch (const std::domain_error & e) {f.initial_error=e.what();}
+        }
+        f.reference_progression=reference_replan;
         last_origin=f.origin_steady_ns;
       }
       f.reason="no_tracking_target";
@@ -75,7 +87,15 @@ int main(int argc,char ** argv)
           if (!error.empty()) {throw std::domain_error(error);}
           if (f.config.feedback_origin && !f.initial_ready) {throw std::domain_error(f.initial_error);}
           f.reference=build_reference_window(f.target,f.message_age,f.config,&f.trace);
-          f.plan=f.config.feedback_origin?planner.solve(f.reference,f.initial):planner.solve(f.reference); f.plan_ready=true;
+          if(reference_replan) {
+            f.reference_initial=progression.seed(f.origin_steady_ns,f.initial);
+            f.reference_initial_ready=true;f.reference_carried=progression.carried();
+          }
+          if(f.reference_progression && !f.reference_initial_ready) {
+            throw std::domain_error("missing_reference_initial");
+          }
+          f.plan=f.config.feedback_origin?planner.solve(f.reference,
+            f.reference_progression?f.reference_initial:f.initial):planner.solve(f.reference); f.plan_ready=true;
           f.wire.valid=true;
           f.wire.yaw=static_cast<float>(f.plan.yaw); f.wire.pitch=static_cast<float>(f.plan.pitch);
           f.wire.yaw_speed=static_cast<float>(f.plan.yaw_speed);
@@ -88,7 +108,13 @@ int main(int argc,char ** argv)
       } catch (const std::logic_error & ex) {revoke_trajectory(f.wire); f.reason=ex.what();}
       const auto error=finalize_world_trajectory(f.wire,f.policy,f.elapsed_ms);
       if (!error.empty()) {f.reason=error;}
-      if (replan) {history=f.wire.valid?planner.control_history():MpcControlHistory{};}
+      if (replan) {
+        history=f.wire.valid?planner.control_history():MpcControlHistory{};
+        if(reference_replan && f.wire.valid) {
+          progression.commit(f.origin_steady_ns,{f.wire.yaw,f.wire.pitch,f.wire.yaw_speed,
+            f.wire.pitch_speed,f.wire.yaw_acc,f.wire.pitch_acc});
+        } else {progression.reset();}
+      }
       const auto bytes=pack_trajectory(f.wire);
       f.wire_bytes.assign(bytes.begin(),bytes.end());
       std::cout<<frame_json(f)<<'\n';

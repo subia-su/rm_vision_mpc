@@ -33,7 +33,8 @@ int main()
   plan=planner.solve(reference,MpcInitialState{0,0,4.99,.59});
   check(plan.yaw_speed+.04*plan.yaw_acc<=5.0+1e-12);
   check(plan.pitch_speed+.04*plan.pitch_acc<=.6+1e-12);
-  // Closed-loop host plant: feed actual simulated state back each iteration.
+  // Kinematic solver fixture: acceleration is applied directly. This is not
+  // a PID-servo model; reference-state, actual MCU PID and PTY tests cover that interface.
   MpcInitialState plant;planner.reset();reference.assign(100,AimReference(.5,-.1));
   for(unsigned i=0;i<150;i++) {
     plan=planner.solve(reference,plant);

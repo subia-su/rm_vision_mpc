@@ -28,6 +28,10 @@ def request(f):
     feedback=f['feedback']
     values += [f['origin_steady_ns'],int(feedback['available']),feedback.get('counter',0),
                feedback.get('received_steady_ns',0),feedback['rpy'][2],feedback['rpy'][1]]
+    seed=f.get('reference_initial')
+    values += [int(c.get('reference_progression', False)), int(seed is not None)]
+    values += seed if seed is not None else [0.,0.,0.,0.]
+    values += [int(f.get('reference_carried',False))]
     return ' '.join('nan' if v is None else str(v) for v in values)
 
 
@@ -74,7 +78,7 @@ def clean_json(value):
     return value
 
 
-def replay(frames, replan_feedback=False):
+def replay(frames, replan_feedback=False, replan_reference=False):
     package = ROOT / 'src/rm_serial_driver'
     with tempfile.TemporaryDirectory(prefix='mpc-frame-replay-') as folder:
         exe = Path(folder) / 'replay'
@@ -82,7 +86,7 @@ def replay(frames, replan_feedback=False):
                         '-I'+str(package/'include'), str(ROOT/'tools/mpc_replay.cpp'),
                         str(package/'src/mpc_planner.cpp'), str(package/'src/crc.cpp'),
                         '-o', str(exe)], check=True)
-        result = subprocess.run([str(exe)]+(['--replan-feedback'] if replan_feedback else []), input='\n'.join(request(f) for f in frames)+'\n',
+        result = subprocess.run([str(exe)]+(['--replan-reference'] if replan_reference else ['--replan-feedback'] if replan_feedback else []), input='\n'.join(request(f) for f in frames)+'\n',
                                 capture_output=True, text=True, timeout=180)
         if result.returncode:
             raise RuntimeError(result.stderr)

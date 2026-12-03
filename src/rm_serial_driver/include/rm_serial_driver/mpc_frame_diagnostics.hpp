@@ -44,7 +44,8 @@ struct MpcFrameDiagnostics
   std::uint64_t frame_id=0, origin_steady_ns=0;
   std::int64_t target_stamp_ns=0;
   bool tracking=false, plan_ready=false, initial_ready=false;
-  MpcInitialState initial, raw_initial;
+  MpcInitialState initial, raw_initial, reference_initial;
+  bool reference_progression=false,reference_carried=false,reference_initial_ready=false;
   bool initial_model_limited=false;
   MpcControlHistory previous_control;
   std::string initial_error;
@@ -65,7 +66,7 @@ inline std::string frame_json(const MpcFrameDiagnostics & f)
 {
   const auto & t=f.target; const auto & c=f.config; const auto & p=f.policy;
   std::ostringstream s; s.imbue(std::locale::classic());
-  s<<"{\"schema\":"<<(c.feedback_origin?2:1)<<",\"run_id\":"<<json_string(f.run_id)<<",\"frame_id\":"<<f.frame_id
+  s<<"{\"schema\":"<<(c.feedback_origin?(f.reference_progression?3:2):1)<<",\"run_id\":"<<json_string(f.run_id)<<",\"frame_id\":"<<f.frame_id
    <<",\"origin_steady_ns\":"<<f.origin_steady_ns<<",\"target_stamp_ns\":"<<f.target_stamp_ns
    <<",\"message_age_s\":"<<json_number(f.message_age)<<",\"elapsed_ms\":"<<json_number(f.elapsed_ms)
    <<",\"target\":{\"id\":"<<json_string(f.target_id)<<",\"tracking\":"<<(f.tracking?"true":"false")
@@ -83,12 +84,19 @@ inline std::string frame_json(const MpcFrameDiagnostics & f)
    <<",\"ttl_ms\":"<<p.ttl_ms<<",\"transport_age_ms\":"<<p.transport_age_ms
    <<",\"pitch_min\":"<<json_number(p.pitch_min)<<",\"pitch_max\":"<<json_number(p.pitch_max)
    <<",\"target_timeout_ms\":"<<json_number(p.target_timeout_ms)
-   <<",\"feedback_origin\":"<<(c.feedback_origin?"true":"false")<<"},";
+   <<",\"feedback_origin\":"<<(c.feedback_origin?"true":"false")
+   <<",\"reference_progression\":"<<(f.reference_progression?"true":"false")<<"},";
   s<<"\"initial_state\":";
   if (f.initial_ready) {
     s<<'['<<json_number(f.initial.yaw)<<','<<json_number(f.initial.pitch)<<','
      <<json_number(f.initial.yaw_speed)<<','<<json_number(f.initial.pitch_speed)<<']';
   } else {s<<"null";}
+  s<<",\"reference_initial\":";
+  if(f.reference_initial_ready) {
+    s<<'['<<json_number(f.reference_initial.yaw)<<','<<json_number(f.reference_initial.pitch)<<','
+     <<json_number(f.reference_initial.yaw_speed)<<','<<json_number(f.reference_initial.pitch_speed)<<']';
+  } else {s<<"null";}
+  s<<",\"reference_carried\":"<<(f.reference_carried?"true":"false");
   s<<",\"initial_error\":"<<json_string(f.initial_error)
    <<",\"initial_velocity_source\":"<<json_string(c.feedback_origin?"5A_host_time_bounded_observer":"legacy_reference_difference")
    <<",\"raw_initial_velocity\":["<<json_number(f.raw_initial.yaw_speed)<<','<<json_number(f.raw_initial.pitch_speed)<<']'

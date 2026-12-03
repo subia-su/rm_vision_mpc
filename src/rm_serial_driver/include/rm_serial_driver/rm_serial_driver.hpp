@@ -30,6 +30,7 @@
 #include "auto_aim_interfaces/msg/target.hpp"
 #include "rm_serial_driver/mpc_planner.hpp"
 #include "rm_serial_driver/feedback_state.hpp"
+#include "rm_serial_driver/reference_state.hpp"
 #include "rm_serial_driver/aim_reference.hpp"
 #include "rm_serial_driver/mpc_frame_diagnostics.hpp"
 #include "rm_serial_driver/world_trajectory_contract.hpp"
@@ -96,6 +97,9 @@ private:
   std::mutex feedback_mutex_;
   FeedbackObservation feedback_observation_;
   FeedbackStateEstimator feedback_state_;
+  ReferenceState reference_state_;
+  bool reference_progression_enabled_=false;
+  std::uint64_t reference_port_revision_=0;
   bool mpc_frame_enabled_ = false;
   std::string diagnostic_run_id_;
   std::uint64_t diagnostic_frame_id_ = 0;
