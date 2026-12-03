@@ -82,8 +82,6 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.detection_freshness_timeout_ms", 60.0, startup_only);
   detection_max_image_radius_px_ =
     declare_parameter("aim.detection_max_image_radius_px", 240.0, startup_only);
-  tracker_reset_after_detection_loss_ms_ =
-    declare_parameter("aim.tracker_reset_after_detection_loss_ms", 150.0, startup_only);
   detection_required_frames_ = static_cast<std::size_t>(
     declare_parameter<int>("aim.reacquire_required_frames", 3, startup_only));
   MpcLimits limits;
@@ -106,9 +104,6 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     planning_period_ms_ > 100.0 || !std::isfinite(detection_timeout_ms_) ||
     detection_timeout_ms_ <= 0.0 || detection_timeout_ms_ > 200.0 ||
     !std::isfinite(detection_max_image_radius_px_) || detection_max_image_radius_px_ <= 0.0 ||
-    !std::isfinite(tracker_reset_after_detection_loss_ms_) ||
-    tracker_reset_after_detection_loss_ms_ < detection_timeout_ms_ ||
-    tracker_reset_after_detection_loss_ms_ > 1000.0 ||
     detection_required_frames_ == 0 || detection_required_frames_ > 20) {
     throw std::invalid_argument("invalid ballistic, planning, or A6 freshness parameters");
   }
@@ -128,10 +123,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     reference_mode_ == AimReferenceMode::LineOfSight ? "line_of_sight" : "ballistic");
   RCLCPP_INFO(
     get_logger(),
-    "Detection gate: timeout %.1f ms, radius %.1f px, reacquire %zu frames, "
-    "tracker reset %.1f ms",
-    detection_timeout_ms_, detection_max_image_radius_px_, detection_required_frames_,
-    tracker_reset_after_detection_loss_ms_);
+    "Detection gate: timeout %.1f ms, radius %.1f px, reacquire %zu frames",
+    detection_timeout_ms_, detection_max_image_radius_px_, detection_required_frames_);
 
   // TF broadcaster
   timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
@@ -322,11 +315,9 @@ void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr m
 void RMSerialDriver::receiveDetections(auto_aim_interfaces::msg::Armors::SharedPtr msg)
 {
   bool matching_detection = false;
-  bool target_tracking = false;
   {
     std::lock_guard<std::mutex> lock(target_mutex_);
     if (latest_target_ && latest_target_->tracking && !latest_target_->id.empty()) {
-      target_tracking = true;
       for (const auto & armor : msg->armors) {
         if (
           armor.number == latest_target_->id &&
@@ -343,25 +334,8 @@ void RMSerialDriver::receiveDetections(auto_aim_interfaces::msg::Armors::SharedP
     std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::steady_clock::now().time_since_epoch())
       .count());
-  bool reset_tracker = false;
-  {
-    std::lock_guard<std::mutex> lock(detection_mutex_);
-    const auto previous_age_ns = detection_gate_->age_ns(now_ns);
-    detection_gate_->observe(matching_detection, now_ns);
-    if (matching_detection) {
-      tracker_reset_latched_ = false;
-    } else if (
-      target_tracking && !tracker_reset_latched_ &&
-      previous_age_ns >
-      static_cast<std::uint64_t>(tracker_reset_after_detection_loss_ms_ * 1'000'000.0))
-    {
-      tracker_reset_latched_ = true;
-      reset_tracker = true;
-    }
-  }
-  if (reset_tracker) {
-    resetTracker();
-  }
+  std::lock_guard<std::mutex> lock(detection_mutex_);
+  detection_gate_->observe(matching_detection, now_ns);
 }
 
 void RMSerialDriver::planningLoop()

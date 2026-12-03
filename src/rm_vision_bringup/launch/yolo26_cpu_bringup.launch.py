@@ -59,12 +59,6 @@ def generate_launch_description():
         ("los_hold_tracked_armor", "aim.los_hold_tracked_armor", False, bool),
         ("detection_freshness_timeout_ms", "aim.detection_freshness_timeout_ms", 60.0, float),
         ("detection_max_image_radius_px", "aim.detection_max_image_radius_px", 240.0, float),
-        (
-            "tracker_reset_after_detection_loss_ms",
-            "aim.tracker_reset_after_detection_loss_ms",
-            150.0,
-            float,
-        ),
         ("reacquire_required_frames", "aim.reacquire_required_frames", 3, int),
         ("mpc_angle_weight", "mpc.angle_weight", 30.0, float),
         ("mpc_speed_weight", "mpc.speed_weight", 0.8, float),

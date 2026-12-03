@@ -37,7 +37,6 @@
     aim.target_timeout_ms: 50.0
     aim.detection_freshness_timeout_ms: 60.0
     aim.detection_max_image_radius_px: 240.0
-    aim.tracker_reset_after_detection_loss_ms: 150.0
     aim.reacquire_required_frames: 3
     mpc.angle_weight: 30.0
     mpc.speed_weight: 0.8
