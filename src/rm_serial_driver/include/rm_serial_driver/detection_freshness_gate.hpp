@@ -21,6 +21,19 @@ inline bool detectionWithinImageRadius(double distance_px, double max_distance_p
          distance_px <= max_distance_px;
 }
 
+inline bool detectionQualityAccepted(
+  float pnp_quality, float reprojection_error, double minimum_quality)
+{
+  if (!std::isfinite(minimum_quality) || minimum_quality < 0.0) {
+    return false;
+  }
+  if (std::isfinite(pnp_quality) && pnp_quality > 0.0F) {
+    return pnp_quality >= minimum_quality;
+  }
+  // Legacy detectors predate the quality fields and use reprojection_error=-1.
+  return std::isfinite(reprojection_error) && reprojection_error < 0.0F;
+}
+
 class DetectionFreshnessGate
 {
 public:

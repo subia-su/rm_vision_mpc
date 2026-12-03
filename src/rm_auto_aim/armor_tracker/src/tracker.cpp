@@ -10,11 +10,15 @@
 #include <tf2/convert.h>
 
 #include <rclcpp/logger.hpp>
+#include <rclcpp/time.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 // STD
+#include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 namespace rm_auto_aim
@@ -22,7 +26,9 @@ namespace rm_auto_aim
 Tracker::Tracker(
   double max_match_distance, double max_match_yaw_diff,
   double confidence_reference, double confidence_min_scale,
-  double confidence_max_scale)
+  double confidence_max_scale, std::size_t pending_confirmations,
+  double pending_max_age_seconds, double min_pnp_quality,
+  double pnp_position_std_reference_m, double pnp_yaw_std_reference_rad)
 : tracker_state(LOST),
   tracked_id(std::string("")),
   measurement(Eigen::VectorXd::Zero(4)),
@@ -31,12 +37,30 @@ Tracker::Tracker(
   max_match_yaw_diff_(max_match_yaw_diff),
   confidence_reference_(confidence_reference),
   confidence_min_scale_(confidence_min_scale),
-  confidence_max_scale_(confidence_max_scale)
+  confidence_max_scale_(confidence_max_scale),
+  pending_confirmations_(std::max<std::size_t>(pending_confirmations, 1)),
+  pending_max_age_seconds_(pending_max_age_seconds),
+  min_pnp_quality_(min_pnp_quality),
+  pnp_position_std_reference_m_(pnp_position_std_reference_m),
+  pnp_yaw_std_reference_rad_(pnp_yaw_std_reference_rad),
+  last_yaw_(0.0)
 {
+  if (
+    !std::isfinite(max_match_distance_) || max_match_distance_ <= 0.0 ||
+    !std::isfinite(max_match_yaw_diff_) || max_match_yaw_diff_ <= 0.0 ||
+    !std::isfinite(pending_max_age_seconds_) || pending_max_age_seconds_ <= 0.0 ||
+    !std::isfinite(min_pnp_quality_) || min_pnp_quality_ < 0.0 || min_pnp_quality_ > 1.0 ||
+    !std::isfinite(pnp_position_std_reference_m_) || pnp_position_std_reference_m_ <= 0.0 ||
+    !std::isfinite(pnp_yaw_std_reference_rad_) || pnp_yaw_std_reference_rad_ <= 0.0)
+  {
+    throw std::invalid_argument("Invalid tracker matching or PnP quality parameters");
+  }
 }
 
 void Tracker::init(const Armors::SharedPtr & armors_msg)
 {
+  measurement_accepted = false;
+  measurement_quality = 0.0;
   if (armors_msg->armors.empty()) {
     return;
   }
@@ -45,10 +69,16 @@ void Tracker::init(const Armors::SharedPtr & armors_msg)
   double min_distance = DBL_MAX;
   tracked_armor = armors_msg->armors[0];
   for (const auto & armor : armors_msg->armors) {
-    if (armor.distance_to_image_center < min_distance) {
+    if (
+      armorQuality(armor) >= min_pnp_quality_ &&
+      armor.distance_to_image_center < min_distance)
+    {
       min_distance = armor.distance_to_image_center;
       tracked_armor = armor;
     }
+  }
+  if (min_distance == DBL_MAX) {
+    return;
   }
 
   initEKF(tracked_armor);
@@ -58,6 +88,7 @@ void Tracker::init(const Armors::SharedPtr & armors_msg)
   tracker_state = DETECTING;
 
   updateArmorsNum(tracked_armor);
+  resetPending();
 }
 
 void Tracker::update(const Armors::SharedPtr & armors_msg)
@@ -66,60 +97,130 @@ void Tracker::update(const Armors::SharedPtr & armors_msg)
   Eigen::VectorXd ekf_prediction = ekf.predict();
   RCLCPP_DEBUG(rclcpp::get_logger("armor_tracker"), "EKF predict");
 
+  measurement_accepted = false;
+  measurement_quality = 0.0;
   bool matched = false;
   // Use KF prediction as default target state if no matched armor is found
   target_state = ekf_prediction;
+  const double stamp_seconds = rclcpp::Time(armors_msg->header.stamp).seconds();
 
-  if (!armors_msg->armors.empty()) {
-    // Find the closest armor with the same id
-    Armor same_id_armor;
-    int same_id_armors_count = 0;
-    auto predicted_position = getArmorPositionFromState(ekf_prediction);
-    double min_position_diff = DBL_MAX;
-    double yaw_diff = DBL_MAX;
-    for (const auto & armor : armors_msg->armors) {
-      // Only consider armors with the same id
-      if (armor.number == tracked_id) {
-        same_id_armor = armor;
-        same_id_armors_count++;
-        // Calculate the difference between the predicted position and the current armor position
-        auto p = armor.pose.position;
-        Eigen::Vector3d position_vec(p.x, p.y, p.z);
-        double position_diff = (predicted_position - position_vec).norm();
-        if (position_diff < min_position_diff) {
-          // Find the closest armor
-          min_position_diff = position_diff;
-          yaw_diff = abs(orientationToYaw(armor.pose.orientation) - ekf_prediction(6));
-          tracked_armor = armor;
-        }
-      }
+  const Eigen::Vector3d predicted_position = getArmorPositionFromState(ekf_prediction);
+  bool have_best = false;
+  Armor best_armor;
+  double best_yaw = 0.0;
+  double best_quality = 0.0;
+  double best_position_diff = DBL_MAX;
+  double best_yaw_diff = DBL_MAX;
+  double best_score = DBL_MAX;
+  int same_id_armors_count = 0;
+
+  for (const auto & armor : armors_msg->armors) {
+    if (armor.number != tracked_id) {
+      continue;
+    }
+    const double quality = armorQuality(armor);
+    if (quality < min_pnp_quality_) {
+      continue;
+    }
+    const geometry_msgs::msg::Point & p = armor.pose.position;
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+      continue;
     }
 
-    // Store tracker info
-    info_position_diff = min_position_diff;
-    info_yaw_diff = yaw_diff;
+    same_id_armors_count++;
+    const double candidate_yaw = armorYaw(armor.pose.orientation, ekf_prediction(6));
+    const double position_diff =
+      (predicted_position - Eigen::Vector3d(p.x, p.y, p.z)).norm();
+    const double yaw_diff = std::abs(
+      angles::shortest_angular_distance(ekf_prediction(6), candidate_yaw));
+    const double position_std = std::max(0.0, static_cast<double>(armor.pnp_position_std_m));
+    const double yaw_std = std::max(0.0, static_cast<double>(armor.pnp_yaw_std_rad));
+    const double position_gate = max_match_distance_ + 2.0 * position_std;
+    const double yaw_gate = max_match_yaw_diff_ + 2.0 * yaw_std;
+    const double score =
+      position_diff / std::max(position_gate, 1.0e-3) +
+      yaw_diff / std::max(yaw_gate, 1.0e-3);
+    if (score < best_score) {
+      best_score = score;
+      best_position_diff = position_diff;
+      best_yaw_diff = yaw_diff;
+      best_yaw = candidate_yaw;
+      best_quality = quality;
+      best_armor = armor;
+      have_best = true;
+    }
+  }
 
-    // Check if the distance and yaw difference of closest armor are within the threshold
-    if (min_position_diff < max_match_distance_ && yaw_diff < max_match_yaw_diff_) {
-      // Matched armor found
+  info_position_diff = best_position_diff;
+  info_yaw_diff = best_yaw_diff;
+  info_pnp_quality = best_quality;
+
+  if (have_best) {
+    const double position_std =
+      std::max(0.0, static_cast<double>(best_armor.pnp_position_std_m));
+    const double yaw_std = std::max(0.0, static_cast<double>(best_armor.pnp_yaw_std_rad));
+    const double position_gate = max_match_distance_ + 2.5 * position_std;
+    const double yaw_gate = max_match_yaw_diff_ + 2.5 * yaw_std;
+
+    if (best_position_diff <= position_gate && best_yaw_diff <= yaw_gate) {
+      tracked_armor = best_armor;
+      const auto & p = tracked_armor.pose.position;
+      measurement = Eigen::Vector4d(p.x, p.y, p.z, best_yaw);
+      target_state = ekf.updateWeighted(measurement, measurementVarianceScale(tracked_armor));
+      last_yaw_ = best_yaw;
       matched = true;
-      auto p = tracked_armor.pose.position;
-      // Update EKF
-      double measured_yaw = orientationToYaw(tracked_armor.pose.orientation);
-      measurement = Eigen::Vector4d(p.x, p.y, p.z, measured_yaw);
-      const double noise_scale = confidenceNoiseScale(
-        tracked_armor.confidence, confidence_reference_,
-        confidence_min_scale_, confidence_max_scale_);
-      target_state = ekf.update(measurement, noise_scale);
-      RCLCPP_DEBUG(rclcpp::get_logger("armor_tracker"), "EKF update");
-    } else if (same_id_armors_count == 1 && yaw_diff > max_match_yaw_diff_) {
-      // Matched armor not found, but there is only one armor with the same id
-      // and yaw has jumped, take this case as the target is spinning and armor jumped
-      handleArmorJump(same_id_armor);
+      measurement_accepted = true;
+      measurement_quality = best_quality;
+      resetPending();
+      RCLCPP_DEBUG(rclcpp::get_logger("armor_tracker"), "EKF weighted update");
+    } else if (
+      same_id_armors_count == 1 && best_position_diff <= position_gate &&
+      best_yaw_diff > yaw_gate && best_quality >= min_pnp_quality_ &&
+      !best_armor.pnp_ambiguous)
+    {
+      tracked_armor = best_armor;
+      handleArmorJump(tracked_armor);
+      matched = true;
+      measurement_accepted = true;
+      measurement_quality = best_quality;
+      resetPending();
+    } else if (pendingMatches(best_armor, stamp_seconds)) {
+      pending_frames_++;
+      if (pending_frames_ >= pending_confirmations_) {
+        tracked_armor = best_armor;
+        tracked_id = tracked_armor.number;
+        updateArmorsNum(tracked_armor);
+        initEKF(tracked_armor);
+        const auto & p = tracked_armor.pose.position;
+        measurement = Eigen::Vector4d(p.x, p.y, p.z, pending_yaw_);
+        tracker_state = TRACKING;
+        detect_count_ = 0;
+        lost_count_ = 0;
+        matched = true;
+        measurement_accepted = true;
+        measurement_quality = best_quality;
+        resetPending();
+        RCLCPP_WARN(
+          rclcpp::get_logger("armor_tracker"),
+          "Confirmed PnP target jump after %zu frames", pending_confirmations_);
+      } else {
+        pending_armor_ = best_armor;
+        pending_yaw_ = best_yaw;
+        pending_stamp_seconds_ = stamp_seconds;
+      }
     } else {
-      // No matched armor found
-      RCLCPP_WARN(rclcpp::get_logger("armor_tracker"), "No matched armor found!");
+      pending_valid_ = true;
+      pending_armor_ = best_armor;
+      pending_yaw_ = best_yaw;
+      pending_stamp_seconds_ = stamp_seconds;
+      pending_frames_ = 1;
+      RCLCPP_WARN(
+        rclcpp::get_logger("armor_tracker"),
+        "PnP candidate pending confirmation: position_diff=%.3f yaw_diff=%.3f quality=%.2f",
+        best_position_diff, best_yaw_diff, best_quality);
     }
+  } else {
+    resetPending();
   }
 
   // Prevent radius from spreading
@@ -195,6 +296,8 @@ void Tracker::updateArmorsNum(const Armor & armor)
 void Tracker::handleArmorJump(const Armor & current_armor)
 {
   double yaw = orientationToYaw(current_armor.pose.orientation);
+  const auto & p = current_armor.pose.position;
+  measurement = Eigen::Vector4d(p.x, p.y, p.z, yaw);
   target_state(6) = yaw;
   updateArmorsNum(current_armor);
   // Only 4 armors has 2 radius and height
@@ -207,7 +310,6 @@ void Tracker::handleArmorJump(const Armor & current_armor)
 
   // If position difference is larger than max_match_distance_,
   // take this case as the ekf diverged, reset the state
-  auto p = current_armor.pose.position;
   Eigen::Vector3d current_p(p.x, p.y, p.z);
   Eigen::Vector3d infer_p = getArmorPositionFromState(target_state);
   if ((current_p - infer_p).norm() > max_match_distance_) {
@@ -235,6 +337,93 @@ double Tracker::orientationToYaw(const geometry_msgs::msg::Quaternion & q)
   yaw = last_yaw_ + angles::shortest_angular_distance(last_yaw_, yaw);
   last_yaw_ = yaw;
   return yaw;
+}
+
+double Tracker::armorQuality(const Armor & armor) const
+{
+  if (std::isfinite(armor.pnp_quality) && armor.pnp_quality > 0.0F) {
+    return std::min(1.0, static_cast<double>(armor.pnp_quality));
+  }
+  if (std::isfinite(armor.reprojection_error) && armor.reprojection_error >= 0.0F) {
+    return 1.0 / (1.0 + static_cast<double>(armor.reprojection_error));
+  }
+  return 1.0;
+}
+
+double Tracker::armorYaw(const geometry_msgs::msg::Quaternion & q, double reference) const
+{
+  tf2::Quaternion tf_q;
+  tf2::fromMsg(q, tf_q);
+  double roll, pitch, yaw;
+  tf2::Matrix3x3(tf_q).getRPY(roll, pitch, yaw);
+  return reference + angles::shortest_angular_distance(reference, yaw);
+}
+
+Eigen::VectorXd Tracker::measurementVarianceScale(const Armor & armor) const
+{
+  const double confidence_scale = confidenceNoiseScale(
+    armor.confidence, confidence_reference_, confidence_min_scale_, confidence_max_scale_);
+  double position_scale = 1.0;
+  double yaw_scale = 1.0;
+  if (
+    std::isfinite(armor.pnp_position_std_m) && armor.pnp_position_std_m > 0.0F &&
+    pnp_position_std_reference_m_ > 0.0)
+  {
+    position_scale = std::pow(
+      static_cast<double>(armor.pnp_position_std_m) / pnp_position_std_reference_m_, 2.0);
+  }
+  if (
+    std::isfinite(armor.pnp_yaw_std_rad) && armor.pnp_yaw_std_rad > 0.0F &&
+    pnp_yaw_std_reference_rad_ > 0.0)
+  {
+    yaw_scale = std::pow(
+      static_cast<double>(armor.pnp_yaw_std_rad) / pnp_yaw_std_reference_rad_, 2.0);
+  }
+  if (armor.pnp_ambiguous) {
+    position_scale *= 4.0;
+    yaw_scale *= 4.0;
+  }
+  position_scale = std::max(0.25, std::min(25.0, position_scale * confidence_scale));
+  yaw_scale = std::max(0.25, std::min(25.0, yaw_scale * confidence_scale));
+
+  Eigen::Vector4d scale;
+  scale << position_scale, position_scale, position_scale, yaw_scale;
+  return scale;
+}
+
+bool Tracker::pendingMatches(const Armor & armor, double stamp_seconds) const
+{
+  if (!pending_valid_ || !std::isfinite(stamp_seconds) || stamp_seconds <= pending_stamp_seconds_) {
+    return false;
+  }
+  if (stamp_seconds - pending_stamp_seconds_ > pending_max_age_seconds_) {
+    return false;
+  }
+
+  const auto & current = armor.pose.position;
+  const auto & previous = pending_armor_.pose.position;
+  const Eigen::Vector3d delta(
+    current.x - previous.x, current.y - previous.y, current.z - previous.z);
+  const double position_std = std::max(
+    static_cast<double>(armor.pnp_position_std_m),
+    static_cast<double>(pending_armor_.pnp_position_std_m));
+  const double yaw_std = std::max(
+    static_cast<double>(armor.pnp_yaw_std_rad),
+    static_cast<double>(pending_armor_.pnp_yaw_std_rad));
+  if (delta.norm() > max_match_distance_ + 2.0 * position_std) {
+    return false;
+  }
+
+  const double yaw = armorYaw(armor.pose.orientation, pending_yaw_);
+  return std::abs(angles::shortest_angular_distance(pending_yaw_, yaw)) <=
+         max_match_yaw_diff_ + 2.0 * yaw_std;
+}
+
+void Tracker::resetPending()
+{
+  pending_valid_ = false;
+  pending_stamp_seconds_ = 0.0;
+  pending_frames_ = 0;
 }
 
 Eigen::Vector3d Tracker::getArmorPositionFromState(const Eigen::VectorXd & x)

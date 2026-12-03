@@ -3,4 +3,10 @@ string type
 float32 distance_to_image_center
 float32 confidence
 float32 reprojection_error
+float32 projected_short_edge_px
+float32 pnp_position_std_m
+float32 pnp_yaw_std_rad
+float32 pnp_ambiguity_rad
+float32 pnp_quality
+bool pnp_ambiguous
 geometry_msgs/Pose pose

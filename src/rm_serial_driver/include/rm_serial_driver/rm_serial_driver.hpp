@@ -100,6 +100,7 @@ private:
   std::unique_ptr<TargetYawRateGuard> target_yaw_guard_;
   double detection_timeout_ms_ = 60.0;
   double detection_max_image_radius_px_ = 240.0;
+  double detection_min_pnp_quality_ = 0.01;
   std::size_t detection_required_frames_ = 3;
   double target_yaw_reversal_window_ms_ = 500.0;
   double target_yaw_unstable_hold_ms_ = 300.0;

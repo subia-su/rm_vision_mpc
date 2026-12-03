@@ -1,0 +1,16 @@
+string class_name
+string number
+string type
+bool accepted
+string reason
+geometry_msgs/Pose pose
+float32 reprojection_error_px
+float32 box_aspect
+float32 projected_short_edge_px
+float32 incidence_cos
+float32 ambiguity_rad
+float32 position_std_m
+float32 yaw_std_rad
+float32 quality
+uint32 solution_count
+bool ambiguous

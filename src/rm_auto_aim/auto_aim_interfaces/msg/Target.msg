@@ -1,5 +1,7 @@
 std_msgs/Header header
 bool tracking
+bool measurement_accepted
+float32 pnp_quality
 string id
 int32 armors_num
 geometry_msgs/Point position

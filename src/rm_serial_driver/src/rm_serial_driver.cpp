@@ -82,6 +82,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.detection_freshness_timeout_ms", 60.0, startup_only);
   detection_max_image_radius_px_ =
     declare_parameter("aim.detection_max_image_radius_px", 240.0, startup_only);
+  detection_min_pnp_quality_ =
+    declare_parameter("aim.detection_min_pnp_quality", 0.01, startup_only);
   detection_required_frames_ = static_cast<std::size_t>(
     declare_parameter<int>("aim.reacquire_required_frames", 3, startup_only));
   target_yaw_reversal_window_ms_ =
@@ -110,6 +112,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     planning_period_ms_ > 100.0 || !std::isfinite(detection_timeout_ms_) ||
     detection_timeout_ms_ <= 0.0 || detection_timeout_ms_ > 200.0 ||
     !std::isfinite(detection_max_image_radius_px_) || detection_max_image_radius_px_ <= 0.0 ||
+    !std::isfinite(detection_min_pnp_quality_) || detection_min_pnp_quality_ < 0.0 ||
+    detection_min_pnp_quality_ > 1.0 ||
     detection_required_frames_ == 0 || detection_required_frames_ > 20 ||
     !std::isfinite(target_yaw_reversal_window_ms_) || target_yaw_reversal_window_ms_ <= 0.0 ||
     target_yaw_reversal_window_ms_ > 2000.0 ||
@@ -143,6 +147,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     get_logger(),
     "Detection gate: timeout %.1f ms, radius %.1f px, reacquire %zu frames",
     detection_timeout_ms_, detection_max_image_radius_px_, detection_required_frames_);
+  RCLCPP_INFO(
+    get_logger(), "Detection gate minimum PnP quality: %.2f", detection_min_pnp_quality_);
   RCLCPP_INFO(
     get_logger(),
     "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms",
@@ -369,10 +375,15 @@ void RMSerialDriver::receiveDetections(auto_aim_interfaces::msg::Armors::SharedP
   bool matching_detection = false;
   {
     std::lock_guard<std::mutex> lock(target_mutex_);
-    if (latest_target_ && latest_target_->tracking && !latest_target_->id.empty()) {
+    if (
+      latest_target_ && latest_target_->tracking && latest_target_->measurement_accepted &&
+      latest_target_->pnp_quality >= detection_min_pnp_quality_ && !latest_target_->id.empty())
+    {
       for (const auto & armor : msg->armors) {
         if (
           armor.number == latest_target_->id &&
+          detectionQualityAccepted(
+            armor.pnp_quality, armor.reprojection_error, detection_min_pnp_quality_) &&
           detectionWithinImageRadius(
             armor.distance_to_image_center, detection_max_image_radius_px_))
         {

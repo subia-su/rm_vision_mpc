@@ -54,3 +54,19 @@ TEST(ConfidenceEkf, LargerMeasurementScaleReducesUpdateGain)
   EXPECT_NEAR(low_result(0), 0.2, 1e-9);
   EXPECT_LT(low_result.norm(), high_result.norm());
 }
+
+TEST(ConfidenceEkf, PerComponentVarianceScaleReducesSelectedAxes)
+{
+  rm_auto_aim::ExtendedKalmanFilter filter(
+    identityVector, identityVector, identityMatrix, identityMatrix,
+    zeroProcessNoise, measurementNoise, Eigen::MatrixXd::Identity(4, 4));
+  filter.setState(Eigen::VectorXd::Zero(4));
+  filter.predict();
+  Eigen::Vector4d scale;
+  scale << 100.0, 1.0, 1.0, 100.0;
+
+  const Eigen::VectorXd result = filter.updateWeighted(Eigen::VectorXd::Ones(4), scale);
+
+  EXPECT_LT(result(0), result(1));
+  EXPECT_LT(result(3), result(2));
+}

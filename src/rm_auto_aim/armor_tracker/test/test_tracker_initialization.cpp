@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdint>
 #include <memory>
 
 #include "armor_tracker/tracker.hpp"
@@ -23,6 +24,19 @@ auto_aim_interfaces::msg::Armors::SharedPtr matchingArmor()
   armor.pose.position.z = 0.0;
   armor.pose.orientation.w = 1.0;
   message->armors.push_back(armor);
+  return message;
+}
+
+auto_aim_interfaces::msg::Armors::SharedPtr armorAt(double x, std::uint32_t stamp_ns)
+{
+  auto message = matchingArmor();
+  message->header.stamp.sec = 0;
+  message->header.stamp.nanosec = stamp_ns;
+  auto & armor = message->armors[0];
+  armor.pose.position.x = x;
+  armor.pnp_quality = 0.9F;
+  armor.pnp_position_std_m = 0.05F;
+  armor.pnp_yaw_std_rad = 0.05F;
   return message;
 }
 
@@ -82,5 +96,24 @@ TEST(TrackerInitialization, DetectionCounterStartsAtZero)
   EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::DETECTING);
 
   tracker.update(message);
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
+}
+
+TEST(TrackerInitialization, ConfirmsConsistentLargePositionJump)
+{
+  auto tracker = configuredTracker();
+  tracker.tracking_thres = 1;
+
+  tracker.init(armorAt(0.0, 0U));
+  tracker.update(armorAt(0.0, 20'000'000U));
+  tracker.update(armorAt(0.0, 40'000'000U));
+  ASSERT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
+
+  tracker.update(armorAt(2.0, 60'000'000U));
+  EXPECT_FALSE(tracker.measurement_accepted);
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
+
+  tracker.update(armorAt(2.02, 80'000'000U));
+  EXPECT_TRUE(tracker.measurement_accepted);
   EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
 }

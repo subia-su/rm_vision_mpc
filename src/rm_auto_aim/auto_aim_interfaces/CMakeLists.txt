@@ -20,6 +20,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/DebugLights.msg"
   "msg/DebugArmor.msg"
   "msg/DebugArmors.msg"
+  "msg/PnpCandidate.msg"
+  "msg/PnpCandidates.msg"
   "msg/TrackerInfo.msg"
   "msg/YoloBox.msg"
   "msg/YoloBoxes.msg"

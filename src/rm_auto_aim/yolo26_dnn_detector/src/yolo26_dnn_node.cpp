@@ -18,6 +18,7 @@
 
 #include "auto_aim_interfaces/image_validation.hpp"
 #include "auto_aim_interfaces/msg/armors.hpp"
+#include "auto_aim_interfaces/msg/pnp_candidates.hpp"
 #include "auto_aim_interfaces/msg/yolo_boxes.hpp"
 #include "yolo26_dnn_detector/opencv_yolo_detector.hpp"
 #include "yolo26_dnn_detector/openvino_yolo_detector.hpp"
@@ -159,11 +160,19 @@ public:
     filter_config.max_box_aspect = this->declare_parameter("filter.max_box_aspect", 6.5);
     filter_config.min_depth_m = this->declare_parameter("filter.min_depth_m", 0.05);
     filter_config.max_depth_m = this->declare_parameter("filter.max_depth_m", 12.0);
-    filter_config.temporal_gate_seconds =
-      this->declare_parameter("filter.temporal_gate_seconds", 0.15);
-    filter_config.max_position_jump_m = this->declare_parameter("filter.max_position_jump_m", 1.5);
-    filter_config.max_image_jump_px = this->declare_parameter("filter.max_image_jump_px", 220.0);
-    filter_config.max_angle_jump_rad = this->declare_parameter("filter.max_angle_jump_rad", 1.4);
+    filter_config.min_projected_short_edge_px =
+      this->declare_parameter("filter.min_projected_short_edge_px", 2.0);
+    filter_config.min_quality = this->declare_parameter("filter.min_quality", 0.01);
+    filter_config.reprojection_sigma_px =
+      this->declare_parameter("filter.reprojection_sigma_px", 1.5);
+    filter_config.good_short_edge_px =
+      this->declare_parameter("filter.good_short_edge_px", 12.0);
+    filter_config.good_incidence_cos =
+      this->declare_parameter("filter.good_incidence_cos", 0.15);
+    filter_config.ambiguous_rotation_rad =
+      this->declare_parameter("filter.ambiguous_rotation_rad", 0.35);
+    filter_config.continuity_window_seconds =
+      this->declare_parameter("filter.continuity_window_seconds", 0.25);
     filter_config.reject_invalid_aspect =
       this->declare_parameter("filter.reject_invalid_aspect", false);
     pnp_filter_ = std::make_unique<PnpFilter>(filter_config);
@@ -178,6 +187,8 @@ public:
 
     armors_pub_ = this->create_publisher<auto_aim_interfaces::msg::Armors>(
       "/detector/armors", rclcpp::SensorDataQoS());
+    pnp_debug_pub_ = this->create_publisher<auto_aim_interfaces::msg::PnpCandidates>(
+      "/detector/pnp_candidates", rclcpp::SensorDataQoS());
     yolo_boxes_pub_ =
       this->create_publisher<auto_aim_interfaces::msg::YoloBoxes>("/detector/yolo_boxes", 10);
     camera_info_sub_ = this->create_subscription<sensor_msgs::msg::CameraInfo>(
@@ -244,8 +255,10 @@ private:
         image, is_rgb, static_cast<int>(this->get_parameter("detect_color").as_int()));
 
       auto_aim_interfaces::msg::Armors armors;
+      auto_aim_interfaces::msg::PnpCandidates pnp_candidates;
       auto_aim_interfaces::msg::YoloBoxes boxes;
       armors.header = message->header;
+      pnp_candidates.header = message->header;
       boxes.header = message->header;
       for (const auto & detection : detections) {
         const std::string & class_name = detector_->className(detection.class_id);
@@ -258,29 +271,65 @@ private:
         for (const auto & corner : detection.corners) {
           image_points.emplace_back(corner.x, corner.y);
         }
-        cv::Mat rotation_vector;
-        cv::Mat translation_vector;
-        const auto object_points = objectPoints(metadata.large);
-        if (!cv::solvePnP(
-            object_points, image_points, camera_matrix_, distortion_, rotation_vector,
-            translation_vector, false, cv::SOLVEPNP_IPPE))
-        {
-          continue;
+        auto_aim_interfaces::msg::YoloBox box;
+        box.class_name = class_name;
+        box.number = metadata.number;
+        box.color = class_name.rfind("red_", 0) == 0 ? "RED" : "BLUE";
+        box.confidence = detection.score;
+        for (std::size_t index = 0; index < detection.corners.size(); ++index) {
+          box.corners[index].x = detection.corners[index].x;
+          box.corners[index].y = detection.corners[index].y;
         }
+        boxes.boxes.push_back(box);
 
+        const auto object_points = objectPoints(metadata.large);
         const double stamp_seconds = rclcpp::Time(message->header.stamp).seconds();
         const PnpFilterResult filter_result = pnp_filter_->evaluate(
-          metadata.number, stamp_seconds, detection.width, detection.height,
-          cv::Point2f(detection.center_x, detection.center_y), detection.angle, rotation_vector,
-          translation_vector, camera_matrix_, distortion_, object_points, image_points);
+          class_name + ":" + metadata.number, stamp_seconds, detection.width, detection.height,
+          camera_matrix_, distortion_, object_points, image_points);
+
+        auto_aim_interfaces::msg::PnpCandidate debug_candidate;
+        debug_candidate.class_name = class_name;
+        debug_candidate.number = metadata.number;
+        debug_candidate.type = metadata.armor_type;
+        debug_candidate.accepted = filter_result.accepted;
+        debug_candidate.reason = filter_result.reason;
+        debug_candidate.reprojection_error_px =
+          static_cast<float>(filter_result.reprojection_error_px);
+        debug_candidate.box_aspect = static_cast<float>(filter_result.box_aspect);
+        debug_candidate.projected_short_edge_px =
+          static_cast<float>(filter_result.projected_short_edge_px);
+        debug_candidate.incidence_cos = static_cast<float>(filter_result.incidence_cos);
+        debug_candidate.ambiguity_rad = static_cast<float>(filter_result.ambiguity_rad);
+        debug_candidate.position_std_m = static_cast<float>(filter_result.position_std_m);
+        debug_candidate.yaw_std_rad = static_cast<float>(filter_result.yaw_std_rad);
+        debug_candidate.quality = static_cast<float>(filter_result.quality);
+        debug_candidate.solution_count = static_cast<std::uint32_t>(filter_result.solution_count);
+        debug_candidate.ambiguous = filter_result.ambiguous;
+        if (
+          !filter_result.rotation_vector.empty() &&
+          !filter_result.translation_vector.empty())
+        {
+          cv::Mat rotation_matrix;
+          cv::Rodrigues(filter_result.rotation_vector, rotation_matrix);
+          const auto quaternion = rotationToQuaternion(rotation_matrix);
+          debug_candidate.pose.position.x = filter_result.translation_vector.at<double>(0);
+          debug_candidate.pose.position.y = filter_result.translation_vector.at<double>(1);
+          debug_candidate.pose.position.z = filter_result.translation_vector.at<double>(2);
+          debug_candidate.pose.orientation.x = quaternion[0];
+          debug_candidate.pose.orientation.y = quaternion[1];
+          debug_candidate.pose.orientation.z = quaternion[2];
+          debug_candidate.pose.orientation.w = quaternion[3];
+        }
+        pnp_candidates.candidates.push_back(debug_candidate);
         if (!filter_result.accepted) {
           RCLCPP_WARN_THROTTLE(
             this->get_logger(), *this->get_clock(), 1000,
             "Rejected PnP result (%s): %s aspect=%.2f reproj=%.2fpx "
-            "jump=%.2fm %.1fpx %.2frad",
+            "short=%.1fpx incidence=%.2f ambiguity=%.2frad quality=%.2f",
             metadata.number.c_str(), filter_result.reason.c_str(), filter_result.box_aspect,
-            filter_result.reprojection_error_px, filter_result.position_jump_m,
-            filter_result.image_jump_px, filter_result.angle_jump_rad);
+            filter_result.reprojection_error_px, filter_result.projected_short_edge_px,
+            filter_result.incidence_cos, filter_result.ambiguity_rad, filter_result.quality);
           continue;
         }
         if (filter_result.aspect_outlier) {
@@ -291,7 +340,7 @@ private:
         }
 
         cv::Mat rotation_matrix;
-        cv::Rodrigues(rotation_vector, rotation_matrix);
+        cv::Rodrigues(filter_result.rotation_vector, rotation_matrix);
         const auto quaternion = rotationToQuaternion(rotation_matrix);
 
         auto_aim_interfaces::msg::Armor armor;
@@ -299,9 +348,16 @@ private:
         armor.type = metadata.armor_type;
         armor.confidence = detection.score;
         armor.reprojection_error = static_cast<float>(filter_result.reprojection_error_px);
-        armor.pose.position.x = translation_vector.at<double>(0);
-        armor.pose.position.y = translation_vector.at<double>(1);
-        armor.pose.position.z = translation_vector.at<double>(2);
+        armor.projected_short_edge_px =
+          static_cast<float>(filter_result.projected_short_edge_px);
+        armor.pnp_position_std_m = static_cast<float>(filter_result.position_std_m);
+        armor.pnp_yaw_std_rad = static_cast<float>(filter_result.yaw_std_rad);
+        armor.pnp_ambiguity_rad = static_cast<float>(filter_result.ambiguity_rad);
+        armor.pnp_quality = static_cast<float>(filter_result.quality);
+        armor.pnp_ambiguous = filter_result.ambiguous;
+        armor.pose.position.x = filter_result.translation_vector.at<double>(0);
+        armor.pose.position.y = filter_result.translation_vector.at<double>(1);
+        armor.pose.position.z = filter_result.translation_vector.at<double>(2);
         armor.pose.orientation.x = quaternion[0];
         armor.pose.orientation.y = quaternion[1];
         armor.pose.orientation.z = quaternion[2];
@@ -310,19 +366,9 @@ private:
             cv::Point2f(detection.center_x, detection.center_y) -
             cv::Point2f(camera_matrix_.at<double>(0, 2), camera_matrix_.at<double>(1, 2))));
         armors.armors.push_back(armor);
-
-        auto_aim_interfaces::msg::YoloBox box;
-        box.class_name = class_name;
-        box.number = metadata.number;
-        box.color = class_name.rfind("red_", 0) == 0 ? "RED" : "BLUE";
-        box.confidence = detection.score;
-        for (size_t index = 0; index < detection.corners.size(); ++index) {
-          box.corners[index].x = detection.corners[index].x;
-          box.corners[index].y = detection.corners[index].y;
-        }
-        boxes.boxes.push_back(box);
       }
       armors_pub_->publish(armors);
+      pnp_debug_pub_->publish(pnp_candidates);
       yolo_boxes_pub_->publish(boxes);
     } catch (const std::exception & ex) {
       RCLCPP_ERROR_THROTTLE(
@@ -333,6 +379,7 @@ private:
   std::unique_ptr<YoloDetectorBase> detector_;
   std::unique_ptr<PnpFilter> pnp_filter_;
   rclcpp::Publisher<auto_aim_interfaces::msg::Armors>::SharedPtr armors_pub_;
+  rclcpp::Publisher<auto_aim_interfaces::msg::PnpCandidates>::SharedPtr pnp_debug_pub_;
   rclcpp::Publisher<auto_aim_interfaces::msg::YoloBoxes>::SharedPtr yolo_boxes_pub_;
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;

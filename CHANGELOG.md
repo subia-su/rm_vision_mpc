@@ -2,6 +2,23 @@
 
 本项目仅限战队内部流通。版本号规则和发布范围见 [VERSION.md](VERSION.md)。
 
+## 未发布
+
+### PnP 与跟踪稳定性
+
+- PnP 从单个 IPPE 解改为 `solvePnPGeneric` 双解，并按连续性、重投影和旋转歧义选择。
+- 新增投影短边、平面入射角、双解歧义、位置/Yaw 标准差和综合质量。
+- 移除相机坐标系内的固定像素/角度跳变硬门限；Tracker 在 `odom` 中对大位置创新执行两帧确认。
+- EKF 使用 PnP 几何方差和检测置信度共同缩放测量噪声。
+- 串口新鲜度门控只接受已确认且 PnP 质量达标的测量，同时兼容传统检测器的 legacy 字段。
+- 新增 `/detector/pnp_candidates`，用于回放所有候选及拒绝原因。
+
+### 验证
+
+- `auto_aim_interfaces`、`yolo26_dnn_detector`、`armor_tracker`、`rm_serial_driver` 构建通过。
+- PnP、Tracker、串口新鲜度和 9 项 serial 主机功能测试通过。
+- 未进行相机、电机、A6 实车闭环或固件烧录验证。
+
 ## v2026.11.30-internal.1
 
 发布日期：2026-11-30

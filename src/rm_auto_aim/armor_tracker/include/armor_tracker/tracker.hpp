@@ -12,6 +12,7 @@
 #include <geometry_msgs/msg/vector3.hpp>
 
 // STD
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -29,7 +30,10 @@ class Tracker
 public:
   Tracker(
     double max_match_distance, double max_match_yaw_diff, double confidence_reference = 0.7,
-    double confidence_min_scale = 0.25, double confidence_max_scale = 4.0);
+    double confidence_min_scale = 0.25, double confidence_max_scale = 4.0,
+    std::size_t pending_confirmations = 2, double pending_max_age_seconds = 0.25,
+    double min_pnp_quality = 0.01, double pnp_position_std_reference_m = 0.10,
+    double pnp_yaw_std_reference_rad = 0.10);
 
   using Armors = auto_aim_interfaces::msg::Armors;
   using Armor = auto_aim_interfaces::msg::Armor;
@@ -55,8 +59,11 @@ public:
   Armor tracked_armor;
   ArmorsNum tracked_armors_num;
 
-  double info_position_diff;
-  double info_yaw_diff;
+  double info_position_diff = 0.0;
+  double info_yaw_diff = 0.0;
+  double info_pnp_quality = 0.0;
+  bool measurement_accepted = false;
+  double measurement_quality = 0.0;
 
   Eigen::VectorXd measurement;
 
@@ -74,6 +81,16 @@ private:
 
   double orientationToYaw(const geometry_msgs::msg::Quaternion & q);
 
+  double armorQuality(const Armor & a) const;
+
+  double armorYaw(const geometry_msgs::msg::Quaternion & q, double reference) const;
+
+  Eigen::VectorXd measurementVarianceScale(const Armor & a) const;
+
+  bool pendingMatches(const Armor & a, double stamp_seconds) const;
+
+  void resetPending();
+
   Eigen::Vector3d getArmorPositionFromState(const Eigen::VectorXd & x);
 
   double max_match_distance_;
@@ -81,11 +98,22 @@ private:
   double confidence_reference_;
   double confidence_min_scale_;
   double confidence_max_scale_;
+  std::size_t pending_confirmations_;
+  double pending_max_age_seconds_;
+  double min_pnp_quality_;
+  double pnp_position_std_reference_m_;
+  double pnp_yaw_std_reference_rad_;
 
   int detect_count_ = 0;
   int lost_count_ = 0;
 
   double last_yaw_;
+
+  bool pending_valid_ = false;
+  Armor pending_armor_;
+  double pending_yaw_ = 0.0;
+  double pending_stamp_seconds_ = 0.0;
+  std::size_t pending_frames_ = 0;
 };
 
 }  // namespace rm_auto_aim

@@ -31,6 +31,10 @@ public:
   // Update the estimated state based on measurement
   Eigen::MatrixXd update(const Eigen::VectorXd & z, double measurement_scale = 1.0);
 
+  // Update with independent variance multipliers for each measurement component.
+  Eigen::VectorXd updateWeighted(
+    const Eigen::VectorXd & z, const Eigen::VectorXd & variance_scale);
+
 private:
   // Process nonlinear vector function
   VecVecFunc f;

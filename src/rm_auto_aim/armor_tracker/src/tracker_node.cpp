@@ -2,6 +2,7 @@
 #include "armor_tracker/tracker_node.hpp"
 
 #include <cmath>
+#include <stdexcept>
 
 // STD
 #include <memory>
@@ -28,9 +29,29 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
   const double confidence_reference = this->declare_parameter("ekf.confidence_reference", 0.7);
   const double confidence_min_scale = this->declare_parameter("ekf.confidence_r_min_scale", 0.25);
   const double confidence_max_scale = this->declare_parameter("ekf.confidence_r_max_scale", 4.0);
+  const int pending_confirmations = this->declare_parameter("tracker.pending_confirmations", 2);
+  const double pending_max_age_seconds =
+    this->declare_parameter("tracker.pending_max_age_seconds", 0.25);
+  const double min_pnp_quality = this->declare_parameter("tracker.min_pnp_quality", 0.01);
+  const double pnp_position_std_reference_m =
+    this->declare_parameter("tracker.pnp_position_std_reference_m", 0.10);
+  const double pnp_yaw_std_reference_rad =
+    this->declare_parameter("tracker.pnp_yaw_std_reference_rad", 0.10);
+  if (
+    pending_confirmations < 1 || pending_confirmations > 10 ||
+    !std::isfinite(pending_max_age_seconds) || pending_max_age_seconds <= 0.0 ||
+    pending_max_age_seconds > 0.5 || !std::isfinite(min_pnp_quality) ||
+    min_pnp_quality < 0.0 || min_pnp_quality > 1.0 ||
+    !std::isfinite(pnp_position_std_reference_m) || pnp_position_std_reference_m <= 0.0 ||
+    !std::isfinite(pnp_yaw_std_reference_rad) || pnp_yaw_std_reference_rad <= 0.0)
+  {
+    throw std::invalid_argument("Invalid PnP confirmation or measurement-noise parameters");
+  }
   tracker_ = std::make_unique<Tracker>(
     max_match_distance, max_match_yaw_diff, confidence_reference, confidence_min_scale,
-    confidence_max_scale);
+    confidence_max_scale, static_cast<std::size_t>(pending_confirmations),
+    pending_max_age_seconds, min_pnp_quality, pnp_position_std_reference_m,
+    pnp_yaw_std_reference_rad);
   tracker_->tracking_thres = this->declare_parameter("tracker.tracking_thres", 5);
   lost_time_thres_ = this->declare_parameter("tracker.lost_time_thres", 0.3);
 
@@ -230,6 +251,8 @@ void ArmorTrackerNode::armorsCallback(const auto_aim_interfaces::msg::Armors::Sh
   if (tracker_->tracker_state == Tracker::LOST) {
     tracker_->init(armors_msg);
     target_msg.tracking = false;
+    target_msg.measurement_accepted = tracker_->measurement_accepted;
+    target_msg.pnp_quality = static_cast<float>(tracker_->measurement_quality);
   } else {
     dt_ = (time - last_time_).seconds();
     if (!std::isfinite(dt_) || dt_ <= 1.0e-6 || dt_ > kMaxTrackerDt) {
@@ -243,10 +266,14 @@ void ArmorTrackerNode::armorsCallback(const auto_aim_interfaces::msg::Armors::Sh
     }
     tracker_->lost_thres = static_cast<int>(lost_time_thres_ / dt_);
     tracker_->update(armors_msg);
+    target_msg.measurement_accepted = tracker_->measurement_accepted;
+    target_msg.pnp_quality = static_cast<float>(tracker_->measurement_quality);
 
     // Publish Info
     info_msg.position_diff = tracker_->info_position_diff;
     info_msg.yaw_diff = tracker_->info_yaw_diff;
+    info_msg.pnp_quality = static_cast<float>(tracker_->info_pnp_quality);
+    info_msg.measurement_accepted = tracker_->measurement_accepted;
     info_msg.position.x = tracker_->measurement(0);
     info_msg.position.y = tracker_->measurement(1);
     info_msg.position.z = tracker_->measurement(2);

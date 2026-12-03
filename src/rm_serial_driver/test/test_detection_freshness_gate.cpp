@@ -39,5 +39,9 @@ int main()
   assert(rm_serial_driver::detectionWithinImageRadius(200.0, 240.0));
   assert(!rm_serial_driver::detectionWithinImageRadius(250.0, 240.0));
   assert(!rm_serial_driver::detectionWithinImageRadius(NAN, 240.0));
+  assert(rm_serial_driver::detectionQualityAccepted(0.2F, 2.0F, 0.01));
+  assert(!rm_serial_driver::detectionQualityAccepted(0.005F, 2.0F, 0.01));
+  assert(rm_serial_driver::detectionQualityAccepted(0.0F, -1.0F, 0.01));
+  assert(!rm_serial_driver::detectionQualityAccepted(0.0F, 2.0F, 0.01));
   std::cout << "Detection freshness gate: stale/reacquire/clock-wrap-safe PASS\n";
 }

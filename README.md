@@ -186,17 +186,27 @@ offset_y = (1080 - 640) / 2 = 220
 
 - 相机前方深度检查
 - 装甲板长宽比诊断
+- IPPE 双解与旋转歧义检查
 - 四角点重投影误差检查
-- 短时间内的 3D 位置跳变检查
-- 图像中心像素跳变检查
-- 按装甲板长轴归一化后的周期角度检查
+- 投影短边和平面入射角检查
+- 几何质量、位置标准差和 Yaw 标准差估计
 
-长轴角度使用模 `π` 表示，并处理 width/height 互换导致的 90° 表示差异。
-异常结果不会更新连续帧状态，下一次合法检测可以直接恢复。
+透视、遮挡和近距离大目标会使 OBB 宽高比明显变化。宽高比默认只降低
+PnP 质量，不单独拒绝结果；需要恢复严格拒绝时，将
+`filter.reject_invalid_aspect` 设为 `true`。
 
-透视、遮挡和近距离大目标会使 OBB 宽高比明显变化。宽高比默认只输出
-`PnP aspect outlier` 告警，不单独拒绝结果；深度、重投影和时序门控仍然生效。
-需要恢复严格拒绝时，将 `filter.reject_invalid_aspect` 设为 `true`。
+时序连续性不再在相机坐标系中按固定像素位移判断。PnP 节点只发布几何
+候选和质量；Tracker 在 `odom` 中与 EKF 预测关联。大位置创新先进入
+pending，下一帧一致后才重新初始化目标。`/detector/pnp_candidates` 保留
+所有候选的拒绝原因、双解歧义、质量与不确定度，供离线回放。
+
+录制可回放诊断：
+
+```bash
+./tools/record_pnp_diagnostics.sh
+# 或指定目录
+./tools/record_pnp_diagnostics.sh /tmp/pnp-bag
+```
 
 ### 进程内通信
 
@@ -556,20 +566,23 @@ src/rm_vision_bringup/config/node_params.yaml
 
 | 参数 | 当前值 | 说明 |
 |---|---:|---|
-| `filter.max_reprojection_error_px` | 8.0 | 四角点最大重投影误差 |
+| `filter.max_reprojection_error_px` | 5.0 | 四角点最大重投影误差 |
 | `filter.min_box_aspect` | 1.2 | OBB 长边/短边下限 |
-| `filter.max_box_aspect` | 6.5 | OBB 长边/短边上限 |
+| `filter.max_box_aspect` | 12.0 | OBB 长边/短边诊断上限 |
 | `filter.min_depth_m` | 0.05 | 相机前方最近距离 |
 | `filter.max_depth_m` | 12.0 | 最大相机深度 |
-| `filter.temporal_gate_seconds` | 0.15 | 连续帧门控窗口 |
-| `filter.max_position_jump_m` | 1.5 | 窗口内最大 3D 跳变 |
-| `filter.max_image_jump_px` | 220.0 | 窗口内最大像素跳变 |
-| `filter.max_angle_jump_rad` | 1.4 | 窗口内最大长轴角度跳变 |
+| `filter.min_projected_short_edge_px` | 2.0 | 投影短边硬下限 |
+| `filter.min_quality` | 0.01 | 最低综合 PnP 质量 |
+| `filter.reprojection_sigma_px` | 1.5 | 重投影误差尺度 |
+| `filter.good_short_edge_px` | 12.0 | 投影短边质量参考 |
+| `filter.good_incidence_cos` | 0.15 | 平面入射角质量参考 |
+| `filter.ambiguous_rotation_rad` | 0.35 | IPPE 双解歧义尺度 |
+| `filter.continuity_window_seconds` | 0.25 | 双解选择的连续性窗口 |
 | `filter.reject_invalid_aspect` | false | 宽高比异常时是否直接拒绝 |
 
-透视和遮挡会显著改变 OBB 宽高比，因此宽高比默认只记录告警，
-实际结果继续经过深度、重投影和时序检查。需要恢复严格门控时，将
-`filter.reject_invalid_aspect` 设为 `true`。
+宽高比、投影短边、入射角和 IPPE 双解差异共同形成质量分。近侧视或
+双解歧义很大时，即使重投影很小，也会得到较大的位置标准差并降低 EKF
+测量权重。
 
 ### 跟踪器
 
@@ -587,12 +600,17 @@ src/rm_vision_bringup/config/node_params.yaml
 | `ekf.confidence_r_max_scale` | 4.0 |
 | `tracker.max_match_distance` | 1.0 m |
 | `tracker.max_match_yaw_diff` | 2.0 rad |
+| `tracker.pending_confirmations` | 2 |
+| `tracker.pending_max_age_seconds` | 0.25 s |
+| `tracker.min_pnp_quality` | 0.01 |
+| `tracker.pnp_position_std_reference_m` | 0.10 m |
+| `tracker.pnp_yaw_std_reference_rad` | 0.10 rad |
 | `tracker.tracking_thres` | 5 |
 | `tracker.lost_time_thres` | 1.0 s |
 
-Armor 消息携带检测置信度和重投影误差。EKF 测量噪声按
-`(reference / confidence)^2` 缩放并限幅；置信度越高，测量权重越大。
-置信度缺失或小于等于 0 时退回中性倍率 1.0，兼容传统检测器。
+Armor 消息携带检测置信度、重投影误差、PnP 质量、位置/Yaw 标准差和
+双解歧义。EKF 同时使用检测置信度和 PnP 几何方差；歧义结果进一步降权。
+传统检测器不填写新质量字段时按 legacy 规则兼容。
 
 ## 精度和性能
 
@@ -668,6 +686,7 @@ cd experiments/yolo26_onnx_cpu
 | `/image_raw` | `sensor_msgs/Image` | 640×640 RGB8 |
 | `/camera_info` | `sensor_msgs/CameraInfo` | 640×640 内参 |
 | `/detector/armors` | `auto_aim_interfaces/Armors` | PnP 后装甲板 |
+| `/detector/pnp_candidates` | `auto_aim_interfaces/PnpCandidates` | 所有 PnP 候选、质量与拒绝原因 |
 | `/detector/yolo_boxes` | `auto_aim_interfaces/YoloBoxes` | OBB 框数据 |
 | `/tracker/target` | `auto_aim_interfaces/Target` | EKF 目标 |
 | `/tracker/info` | `auto_aim_interfaces/TrackerInfo` | 跟踪残差 |
@@ -943,18 +962,23 @@ rm -f /dev/shm/fastrtps_* /dev/shm/sem.fastrtps_*
 
 ### PnP 持续出现 box_aspect 拒绝
 
-旧版会将 OBB 宽高比异常直接作为致命错误。当前默认行为是：
+宽高比异常默认只会降低综合质量。开启严格模式后日志为：
 
 ```text
 PnP aspect outlier (<number>): aspect=<value> accepted provisionally
+Rejected PnP result (...): box_aspect ...
 ```
 
-结果会继续经过深度、重投影和时序门控。若仍看到
-`Rejected PnP result (...): box_aspect`，说明配置中启用了严格模式：
+过滤参数当前为启动时读取。修改 YAML 后重启节点，再检查：
 
 ```bash
 ros2 param get /armor_detector filter.reject_invalid_aspect
-ros2 param set /armor_detector filter.reject_invalid_aspect false
+```
+
+所有候选的完整指标可查看：
+
+```bash
+ros2 topic echo /detector/pnp_candidates --once
 ```
 
 同时确认启动路径为：

@@ -37,6 +37,7 @@
     aim.target_timeout_ms: 50.0
     aim.detection_freshness_timeout_ms: 60.0
     aim.detection_max_image_radius_px: 240.0
+    aim.detection_min_pnp_quality: 0.01
     aim.reacquire_required_frames: 3
     aim.target_yaw_reversal_window_ms: 500.0
     aim.target_yaw_unstable_hold_ms: 300.0
@@ -70,16 +71,19 @@
     dnn.nms_threshold: 0.5
     dnn.threads: 6
 
-    # PnP geometry and short-horizon temporal gates
-    filter.max_reprojection_error_px: 8.0
+    # PnP geometry, solver ambiguity, and pose-uncertainty quality
+    filter.max_reprojection_error_px: 5.0
     filter.min_box_aspect: 1.2
-    filter.max_box_aspect: 6.5
+    filter.max_box_aspect: 12.0
     filter.min_depth_m: 0.05
     filter.max_depth_m: 12.0
-    filter.temporal_gate_seconds: 0.15
-    filter.max_position_jump_m: 1.5
-    filter.max_image_jump_px: 220.0
-    filter.max_angle_jump_rad: 1.4
+    filter.min_projected_short_edge_px: 2.0
+    filter.min_quality: 0.01
+    filter.reprojection_sigma_px: 1.5
+    filter.good_short_edge_px: 12.0
+    filter.good_incidence_cos: 0.15
+    filter.ambiguous_rotation_rad: 0.35
+    filter.continuity_window_seconds: 0.25
     # OBB aspect can change substantially under perspective. Keep it as a
     # diagnostic by default and rely on depth, reprojection and temporal gates.
     filter.reject_invalid_aspect: false
@@ -112,6 +116,11 @@
     tracker:
       max_match_distance: 1.0
       max_match_yaw_diff: 2.0
+      pending_confirmations: 2
+      pending_max_age_seconds: 0.25
+      min_pnp_quality: 0.01
+      pnp_position_std_reference_m: 0.10
+      pnp_yaw_std_reference_rad: 0.10
 
       tracking_thres: 5
       lost_time_thres: 1.0

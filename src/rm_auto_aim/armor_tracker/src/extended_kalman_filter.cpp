@@ -3,6 +3,7 @@
 #include "armor_tracker/extended_kalman_filter.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace rm_auto_aim
 {
@@ -43,6 +44,28 @@ Eigen::MatrixXd ExtendedKalmanFilter::update(
   const Eigen::VectorXd & z, double measurement_scale)
 {
   H = jacobian_h(x_pri), R = update_R(z) * std::max(measurement_scale, 1e-6);
+
+  K = P_pri * H.transpose() * (H * P_pri * H.transpose() + R).inverse();
+  x_post = x_pri + K * (z - h(x_pri));
+  P_post = (I - K * H) * P_pri;
+
+  return x_post;
+}
+
+Eigen::VectorXd ExtendedKalmanFilter::updateWeighted(
+  const Eigen::VectorXd & z, const Eigen::VectorXd & variance_scale)
+{
+  H = jacobian_h(x_pri);
+  R = update_R(z);
+  if (
+    variance_scale.size() != R.rows() || variance_scale.size() != R.cols() ||
+    z.size() != R.rows())
+  {
+    throw std::invalid_argument("Measurement scale dimension mismatch");
+  }
+  for (int index = 0; index < variance_scale.size(); ++index) {
+    R(index, index) *= std::max(variance_scale(index), 1.0e-6);
+  }
 
   K = P_pri * H.transpose() * (H * P_pri * H.transpose() + R).inverse();
   x_post = x_pri + K * (z - h(x_pri));
