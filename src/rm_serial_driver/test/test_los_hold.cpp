@@ -24,6 +24,17 @@ int main()
   for(int armor:production_trace.armor_indices) {
     check(armor==locked);
   }
+  production.locked_armor=2;
+  const auto persistent=build_reference_window(moving,.01,production,&production_trace);
+  check(persistent.size()==100);
+  for(int armor:production_trace.armor_indices) {
+    check(armor==2);
+  }
+  production.locked_armor=4;
+  bool bad_lock=false;
+  try {build_reference_window(moving,.01,production);}
+  catch(const std::invalid_argument &) {bad_lock=true;}
+  check(bad_lock);
   c.los_hold_tracked_armor=true;ReferenceTrace trace;
   for(unsigned i=0;i<80;++i) {
     // Keep the tracked plate fixed while the vehicle-model phase and other

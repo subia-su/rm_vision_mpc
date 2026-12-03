@@ -20,6 +20,7 @@ struct ReferenceConfig
   AimReferenceMode mode=AimReferenceMode::Ballistic;
   bool feedback_origin=false;
   bool los_hold_tracked_armor=false; // Explicit bench mode; disabled by default.
+  int locked_armor=-1; // -1 selects once from the current target sample.
 };
 struct ReferenceTrace {std::vector<int> armor_indices;};
 
@@ -93,7 +94,10 @@ inline std::vector<AimReference> build_reference_window(
   if (target.armors_num <= 0) {
     throw std::invalid_argument("reference target has no armors");
   }
-  const int fixed=point_at(0.0,-1).armor;
+  if (config.locked_armor >= target.armors_num) {
+    throw std::invalid_argument("locked armor is outside the target");
+  }
+  const int fixed=config.locked_armor >= 0 ? config.locked_armor : point_at(0.0,-1).armor;
   if (fixed < 0) {
     throw std::domain_error("reference target armor selection failed");
   }

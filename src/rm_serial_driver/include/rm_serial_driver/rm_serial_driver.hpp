@@ -93,6 +93,7 @@ private:
   rclcpp::TimerBase::SharedPtr planning_timer_;
   std::mutex target_mutex_;
   auto_aim_interfaces::msg::Target::SharedPtr latest_target_;
+  int locked_armor_ = -1;
   std::mutex detection_mutex_;
   std::unique_ptr<DetectionFreshnessGate> detection_gate_;
   double detection_timeout_ms_ = 60.0;

@@ -302,8 +302,14 @@ void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr m
     std::lock_guard<std::mutex> lock(target_mutex_);
     const bool was_tracking = latest_target_ && latest_target_->tracking;
     const std::string previous_id = latest_target_ ? latest_target_->id : std::string{};
+    const int previous_armors = latest_target_ ? latest_target_->armors_num : 0;
     reset_detection_gate =
       msg->tracking && (!was_tracking || previous_id != msg->id);
+    if (
+      !msg->tracking || previous_id != msg->id || previous_armors != msg->armors_num)
+    {
+      locked_armor_ = -1;
+    }
     latest_target_ = std::move(msg);
   }
   if (reset_detection_gate) {
@@ -367,6 +373,7 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
     frame.config = {mpc_horizon_, mpc_dt_, system_delay_, bullet_speed_, gravity_, reference_mode_};
     frame.config.feedback_origin = false;
     frame.config.los_hold_tracked_armor = los_hold_tracked_armor_;
+    frame.config.locked_armor = locked_armor_;
     {
       std::lock_guard<std::mutex> lock(feedback_mutex_);
       reference_origin = std::chrono::steady_clock::now();
@@ -445,10 +452,15 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
         if (!age_error.empty()) {
           throw std::domain_error(age_error);
         }
+        ReferenceTrace trace;
         auto reference = build_reference_window(
-          frame.target, message_age, frame.config, mpc_frame_enabled_ ? &frame.trace : nullptr);
+          frame.target, message_age, frame.config, &trace);
+        if (!trace.armor_indices.empty()) {
+          locked_armor_ = trace.armor_indices.front();
+        }
         if (mpc_frame_enabled_) {
           frame.reference = reference;
+          frame.trace = std::move(trace);
         }
         const std::size_t center = mpc_horizon_ / 2;
         reference_yaw = reference.at(center).yaw;
