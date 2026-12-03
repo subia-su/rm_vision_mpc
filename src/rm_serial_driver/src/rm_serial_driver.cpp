@@ -371,7 +371,7 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
                     msg->velocity.y, msg->velocity.z, msg->yaw,        msg->v_yaw,
                     msg->radius_1,   msg->radius_2,   msg->dz,         msg->armors_num};
     frame.config = {mpc_horizon_, mpc_dt_, system_delay_, bullet_speed_, gravity_, reference_mode_};
-    frame.config.feedback_origin = false;
+    frame.config.feedback_origin = los_hold_tracked_armor_;
     frame.config.los_hold_tracked_armor = los_hold_tracked_armor_;
     frame.config.locked_armor = locked_armor_;
     {
