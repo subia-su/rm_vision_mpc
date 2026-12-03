@@ -171,6 +171,8 @@ public:
       this->declare_parameter("filter.good_incidence_cos", 0.15);
     filter_config.ambiguous_rotation_rad =
       this->declare_parameter("filter.ambiguous_rotation_rad", 0.35);
+    filter_config.ambiguity_quality_floor =
+      this->declare_parameter("filter.ambiguity_quality_floor", 0.35);
     filter_config.continuity_window_seconds =
       this->declare_parameter("filter.continuity_window_seconds", 0.25);
     filter_config.reject_invalid_aspect =

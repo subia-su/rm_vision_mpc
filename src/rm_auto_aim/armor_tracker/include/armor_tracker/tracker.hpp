@@ -33,7 +33,7 @@ public:
     double confidence_min_scale = 0.25, double confidence_max_scale = 4.0,
     std::size_t pending_confirmations = 2, double pending_max_age_seconds = 0.25,
     double min_pnp_quality = 0.01, double pnp_position_std_reference_m = 0.10,
-    double pnp_yaw_std_reference_rad = 0.10);
+    double pnp_yaw_std_reference_rad = 0.10, double max_z_innovation_m = 0.25);
 
   using Armors = auto_aim_interfaces::msg::Armors;
   using Armor = auto_aim_interfaces::msg::Armor;
@@ -85,7 +85,7 @@ private:
 
   double armorYaw(const geometry_msgs::msg::Quaternion & q, double reference) const;
 
-  Eigen::VectorXd measurementVarianceScale(const Armor & a) const;
+  Eigen::VectorXd measurementVariance(const Armor & a) const;
 
   bool pendingMatches(const Armor & a, double stamp_seconds) const;
 
@@ -103,6 +103,7 @@ private:
   double min_pnp_quality_;
   double pnp_position_std_reference_m_;
   double pnp_yaw_std_reference_rad_;
+  double max_z_innovation_m_;
 
   int detect_count_ = 0;
   int lost_count_ = 0;

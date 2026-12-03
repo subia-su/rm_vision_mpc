@@ -28,7 +28,8 @@ Tracker::Tracker(
   double confidence_reference, double confidence_min_scale,
   double confidence_max_scale, std::size_t pending_confirmations,
   double pending_max_age_seconds, double min_pnp_quality,
-  double pnp_position_std_reference_m, double pnp_yaw_std_reference_rad)
+  double pnp_position_std_reference_m, double pnp_yaw_std_reference_rad,
+  double max_z_innovation_m)
 : tracker_state(LOST),
   tracked_id(std::string("")),
   measurement(Eigen::VectorXd::Zero(4)),
@@ -43,6 +44,7 @@ Tracker::Tracker(
   min_pnp_quality_(min_pnp_quality),
   pnp_position_std_reference_m_(pnp_position_std_reference_m),
   pnp_yaw_std_reference_rad_(pnp_yaw_std_reference_rad),
+  max_z_innovation_m_(max_z_innovation_m),
   last_yaw_(0.0)
 {
   if (
@@ -51,7 +53,8 @@ Tracker::Tracker(
     !std::isfinite(pending_max_age_seconds_) || pending_max_age_seconds_ <= 0.0 ||
     !std::isfinite(min_pnp_quality_) || min_pnp_quality_ < 0.0 || min_pnp_quality_ > 1.0 ||
     !std::isfinite(pnp_position_std_reference_m_) || pnp_position_std_reference_m_ <= 0.0 ||
-    !std::isfinite(pnp_yaw_std_reference_rad_) || pnp_yaw_std_reference_rad_ <= 0.0)
+    !std::isfinite(pnp_yaw_std_reference_rad_) || pnp_yaw_std_reference_rad_ <= 0.0 ||
+    !std::isfinite(max_z_innovation_m_) || max_z_innovation_m_ <= 0.0)
   {
     throw std::invalid_argument("Invalid tracker matching or PnP quality parameters");
   }
@@ -161,12 +164,17 @@ void Tracker::update(const Armors::SharedPtr & armors_msg)
     const double yaw_std = std::max(0.0, static_cast<double>(best_armor.pnp_yaw_std_rad));
     const double position_gate = max_match_distance_ + 2.5 * position_std;
     const double yaw_gate = max_match_yaw_diff_ + 2.5 * yaw_std;
+    const double z_innovation =
+      std::abs(best_armor.pose.position.z - predicted_position.z());
 
-    if (best_position_diff <= position_gate && best_yaw_diff <= yaw_gate) {
+    if (
+      best_position_diff <= position_gate && best_yaw_diff <= yaw_gate &&
+      z_innovation <= max_z_innovation_m_)
+    {
       tracked_armor = best_armor;
       const auto & p = tracked_armor.pose.position;
       measurement = Eigen::Vector4d(p.x, p.y, p.z, best_yaw);
-      target_state = ekf.updateWeighted(measurement, measurementVarianceScale(tracked_armor));
+      target_state = ekf.updateWithVariance(measurement, measurementVariance(tracked_armor));
       last_yaw_ = best_yaw;
       matched = true;
       measurement_accepted = true;
@@ -176,7 +184,7 @@ void Tracker::update(const Armors::SharedPtr & armors_msg)
     } else if (
       same_id_armors_count == 1 && best_position_diff <= position_gate &&
       best_yaw_diff > yaw_gate && best_quality >= min_pnp_quality_ &&
-      !best_armor.pnp_ambiguous)
+      !best_armor.pnp_ambiguous && z_innovation <= max_z_innovation_m_)
     {
       tracked_armor = best_armor;
       handleArmorJump(tracked_armor);
@@ -359,36 +367,38 @@ double Tracker::armorYaw(const geometry_msgs::msg::Quaternion & q, double refere
   return reference + angles::shortest_angular_distance(reference, yaw);
 }
 
-Eigen::VectorXd Tracker::measurementVarianceScale(const Armor & armor) const
+Eigen::VectorXd Tracker::measurementVariance(const Armor & armor) const
 {
   const double confidence_scale = confidenceNoiseScale(
     armor.confidence, confidence_reference_, confidence_min_scale_, confidence_max_scale_);
-  double position_scale = 1.0;
-  double yaw_scale = 1.0;
+  double position_variance = 0.0;
+  double yaw_variance = 0.0;
   if (
     std::isfinite(armor.pnp_position_std_m) && armor.pnp_position_std_m > 0.0F &&
     pnp_position_std_reference_m_ > 0.0)
   {
-    position_scale = std::pow(
-      static_cast<double>(armor.pnp_position_std_m) / pnp_position_std_reference_m_, 2.0);
+    position_variance = std::pow(static_cast<double>(armor.pnp_position_std_m), 2.0);
+  } else if (armorQuality(armor) < 1.0) {
+    position_variance = std::pow(pnp_position_std_reference_m_, 2.0);
   }
   if (
     std::isfinite(armor.pnp_yaw_std_rad) && armor.pnp_yaw_std_rad > 0.0F &&
     pnp_yaw_std_reference_rad_ > 0.0)
   {
-    yaw_scale = std::pow(
-      static_cast<double>(armor.pnp_yaw_std_rad) / pnp_yaw_std_reference_rad_, 2.0);
+    yaw_variance = std::pow(static_cast<double>(armor.pnp_yaw_std_rad), 2.0);
+  } else if (armorQuality(armor) < 1.0) {
+    yaw_variance = std::pow(pnp_yaw_std_reference_rad_, 2.0);
   }
   if (armor.pnp_ambiguous) {
-    position_scale *= 4.0;
-    yaw_scale *= 4.0;
+    position_variance += std::pow(2.0 * pnp_position_std_reference_m_, 2.0);
+    yaw_variance += std::pow(2.0 * pnp_yaw_std_reference_rad_, 2.0);
   }
-  position_scale = std::max(0.25, std::min(25.0, position_scale * confidence_scale));
-  yaw_scale = std::max(0.25, std::min(25.0, yaw_scale * confidence_scale));
+  position_variance = std::min(25.0, position_variance * confidence_scale);
+  yaw_variance = std::min(25.0, yaw_variance * confidence_scale);
 
-  Eigen::Vector4d scale;
-  scale << position_scale, position_scale, position_scale, yaw_scale;
-  return scale;
+  Eigen::Vector4d variance;
+  variance << position_variance, position_variance, position_variance, yaw_variance;
+  return variance;
 }
 
 bool Tracker::pendingMatches(const Armor & armor, double stamp_seconds) const

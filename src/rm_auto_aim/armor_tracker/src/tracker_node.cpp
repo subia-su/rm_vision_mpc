@@ -37,13 +37,16 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
     this->declare_parameter("tracker.pnp_position_std_reference_m", 0.10);
   const double pnp_yaw_std_reference_rad =
     this->declare_parameter("tracker.pnp_yaw_std_reference_rad", 0.10);
+  const double max_z_innovation_m =
+    this->declare_parameter("tracker.max_z_innovation_m", 0.25);
   if (
     pending_confirmations < 1 || pending_confirmations > 10 ||
     !std::isfinite(pending_max_age_seconds) || pending_max_age_seconds <= 0.0 ||
     pending_max_age_seconds > 0.5 || !std::isfinite(min_pnp_quality) ||
     min_pnp_quality < 0.0 || min_pnp_quality > 1.0 ||
     !std::isfinite(pnp_position_std_reference_m) || pnp_position_std_reference_m <= 0.0 ||
-    !std::isfinite(pnp_yaw_std_reference_rad) || pnp_yaw_std_reference_rad <= 0.0)
+    !std::isfinite(pnp_yaw_std_reference_rad) || pnp_yaw_std_reference_rad <= 0.0 ||
+    !std::isfinite(max_z_innovation_m) || max_z_innovation_m <= 0.0)
   {
     throw std::invalid_argument("Invalid PnP confirmation or measurement-noise parameters");
   }
@@ -51,7 +54,7 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
     max_match_distance, max_match_yaw_diff, confidence_reference, confidence_min_scale,
     confidence_max_scale, static_cast<std::size_t>(pending_confirmations),
     pending_max_age_seconds, min_pnp_quality, pnp_position_std_reference_m,
-    pnp_yaw_std_reference_rad);
+    pnp_yaw_std_reference_rad, max_z_innovation_m);
   tracker_->tracking_thres = this->declare_parameter("tracker.tracking_thres", 5);
   lost_time_thres_ = this->declare_parameter("tracker.lost_time_thres", 0.3);
 

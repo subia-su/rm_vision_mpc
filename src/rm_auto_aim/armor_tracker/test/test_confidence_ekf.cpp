@@ -70,3 +70,19 @@ TEST(ConfidenceEkf, PerComponentVarianceScaleReducesSelectedAxes)
   EXPECT_LT(result(0), result(1));
   EXPECT_LT(result(3), result(2));
 }
+
+TEST(ConfidenceEkf, AbsoluteVarianceDownweightsSelectedAxes)
+{
+  rm_auto_aim::ExtendedKalmanFilter filter(
+    identityVector, identityVector, identityMatrix, identityMatrix,
+    zeroProcessNoise, measurementNoise, Eigen::MatrixXd::Identity(4, 4));
+  filter.setState(Eigen::VectorXd::Zero(4));
+  filter.predict();
+  Eigen::Vector4d variance;
+  variance << 100.0, 0.0, 0.0, 100.0;
+
+  const Eigen::VectorXd result = filter.updateWithVariance(Eigen::VectorXd::Ones(4), variance);
+
+  EXPECT_LT(result(0), result(1));
+  EXPECT_LT(result(3), result(2));
+}

@@ -74,4 +74,26 @@ Eigen::VectorXd ExtendedKalmanFilter::updateWeighted(
   return x_post;
 }
 
+Eigen::VectorXd ExtendedKalmanFilter::updateWithVariance(
+  const Eigen::VectorXd & z, const Eigen::VectorXd & variance)
+{
+  H = jacobian_h(x_pri);
+  R = update_R(z);
+  if (
+    variance.size() != R.rows() || variance.size() != R.cols() ||
+    z.size() != R.rows())
+  {
+    throw std::invalid_argument("Measurement variance dimension mismatch");
+  }
+  for (int index = 0; index < variance.size(); ++index) {
+    R(index, index) += std::max(variance(index), 0.0);
+  }
+
+  K = P_pri * H.transpose() * (H * P_pri * H.transpose() + R).inverse();
+  x_post = x_pri + K * (z - h(x_pri));
+  P_post = (I - K * H) * P_pri;
+
+  return x_post;
+}
+
 }  // namespace rm_auto_aim

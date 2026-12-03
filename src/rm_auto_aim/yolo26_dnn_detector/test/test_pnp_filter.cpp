@@ -125,6 +125,43 @@ TEST(PnpFilter, ComputesGeometryAwareDepthUncertainty)
   EXPECT_LT(far_result.quality, near_result.quality);
 }
 
+TEST(PnpFilter, KeepsLowResidualCandidateWithIppeAmbiguity)
+{
+  rm_auto_aim::PnpFilter filter(rm_auto_aim::PnpFilterConfig{});
+  const auto objects = objectPoints();
+  const cv::Mat camera_matrix = (cv::Mat_<double>(3, 3) <<
+    1833.299902563523, 0.0, 315.100225225396,
+    0.0, 1814.611767549202, 298.5076175310649,
+    0.0, 0.0, 1.0);
+  const cv::Mat distortion = (cv::Mat_<double>(1, 5) <<
+    -0.1524728656535082, 1.630563174783155, -0.009770385868769093,
+    -0.0122793618865378, -11.26817273345944);
+  const cv::Mat rvec = faceOnRotation();
+  const cv::Mat tvec = (cv::Mat_<double>(3, 1) << 0.15, 0.08, 4.0);
+  std::vector<cv::Point2f> image_points;
+  cv::projectPoints(objects, rvec, tvec, camera_matrix, distortion, image_points);
+  const cv::Point2f noise[] = {
+    {-1.1695810807534888F, 2.4010670643411474F},
+    {-0.8649544144846613F, -0.7250163176324831F},
+    {-1.796335732381606F, -1.5248092235529247F},
+    {1.0687100758221708F, -0.05252579428738089F},
+  };
+  for (std::size_t index = 0; index < image_points.size(); ++index) {
+    image_points[index] += noise[index];
+  }
+
+  const auto result = filter.evaluate(
+    "ambiguous", 10.0, 70.0, 28.0,
+    camera_matrix, distortion, objects, image_points);
+
+  EXPECT_TRUE(result.accepted);
+  EXPECT_TRUE(result.ambiguous);
+  EXPECT_GT(result.quality, 0.05);
+  EXPECT_LT(result.reprojection_error_px, 1.2);
+  EXPECT_GT(result.ambiguity_rad, 0.9);
+  EXPECT_GT(result.position_std_m, 0.1);
+}
+
 TEST(PnpFilter, RejectsNonfiniteAndTooSmallObservations)
 {
   rm_auto_aim::PnpFilter filter(rm_auto_aim::PnpFilterConfig{});

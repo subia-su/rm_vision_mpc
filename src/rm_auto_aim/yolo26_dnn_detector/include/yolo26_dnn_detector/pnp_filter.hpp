@@ -28,6 +28,7 @@ struct PnpFilterConfig
   double good_short_edge_px = 12.0;
   double good_incidence_cos = 0.15;
   double ambiguous_rotation_rad = 0.35;
+  double ambiguity_quality_floor = 0.35;
   double continuity_window_seconds = 0.25;
   bool reject_invalid_aspect = false;
 };

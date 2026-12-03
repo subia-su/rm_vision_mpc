@@ -35,6 +35,10 @@ public:
   Eigen::VectorXd updateWeighted(
     const Eigen::VectorXd & z, const Eigen::VectorXd & variance_scale);
 
+  // Add absolute per-measurement variances to the configured base covariance.
+  Eigen::VectorXd updateWithVariance(
+    const Eigen::VectorXd & z, const Eigen::VectorXd & variance);
+
 private:
   // Process nonlinear vector function
   VecVecFunc f;

@@ -93,6 +93,7 @@ PnpFilter::PnpFilter(const PnpFilterConfig & config)
     !std::isfinite(config_.good_short_edge_px) ||
     !std::isfinite(config_.good_incidence_cos) ||
     !std::isfinite(config_.ambiguous_rotation_rad) ||
+    !std::isfinite(config_.ambiguity_quality_floor) ||
     !std::isfinite(config_.continuity_window_seconds) ||
     config_.min_box_aspect <= 0.0 || config_.max_box_aspect <= config_.min_box_aspect ||
     config_.max_reprojection_error_px <= 0.0 || config_.min_depth_m <= 0.0 ||
@@ -101,6 +102,7 @@ PnpFilter::PnpFilter(const PnpFilterConfig & config)
     config_.min_quality > 1.0 || config_.reprojection_sigma_px <= 0.0 ||
     config_.good_short_edge_px <= 0.0 || config_.good_incidence_cos <= 0.0 ||
     config_.good_incidence_cos > 1.0 || config_.ambiguous_rotation_rad <= 0.0 ||
+    config_.ambiguity_quality_floor <= 0.0 || config_.ambiguity_quality_floor > 1.0 ||
     config_.continuity_window_seconds < 0.0)
   {
     throw std::invalid_argument("Invalid PnP filter geometry thresholds");
@@ -317,9 +319,11 @@ PnpFilterResult PnpFilter::evaluate(
     result.projected_short_edge_px / config_.good_short_edge_px, 0.0, 1.0);
   const double incidence_confidence = clamped(
     result.incidence_cos / config_.good_incidence_cos, 0.0, 1.0);
-  const double ambiguity_confidence = std::exp(
-    -0.5 * std::pow(
-      result.ambiguity_rad / config_.ambiguous_rotation_rad, 2.0));
+  const double ambiguity_confidence = std::max(
+    config_.ambiguity_quality_floor,
+    std::exp(
+      -0.5 * std::pow(
+        result.ambiguity_rad / config_.ambiguous_rotation_rad, 2.0)));
   const double aspect_confidence = result.aspect_outlier ? 0.6 : 1.0;
   result.quality = clamped(
     reprojection_confidence * (0.25 + 0.75 * size_confidence) *

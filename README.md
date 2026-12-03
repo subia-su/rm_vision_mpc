@@ -577,6 +577,7 @@ src/rm_vision_bringup/config/node_params.yaml
 | `filter.good_short_edge_px` | 12.0 | 投影短边质量参考 |
 | `filter.good_incidence_cos` | 0.15 | 平面入射角质量参考 |
 | `filter.ambiguous_rotation_rad` | 0.35 | IPPE 双解歧义尺度 |
+| `filter.ambiguity_quality_floor` | 0.35 | 歧义质量下限，选解后用于降权 |
 | `filter.continuity_window_seconds` | 0.25 | 双解选择的连续性窗口 |
 | `filter.reject_invalid_aspect` | false | 宽高比异常时是否直接拒绝 |
 
@@ -605,6 +606,7 @@ src/rm_vision_bringup/config/node_params.yaml
 | `tracker.min_pnp_quality` | 0.01 |
 | `tracker.pnp_position_std_reference_m` | 0.10 m |
 | `tracker.pnp_yaw_std_reference_rad` | 0.10 rad |
+| `tracker.max_z_innovation_m` | 0.25 m |
 | `tracker.tracking_thres` | 5 |
 | `tracker.lost_time_thres` | 1.0 s |
 
