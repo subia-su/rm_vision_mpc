@@ -30,7 +30,9 @@ OUTPUT_ROOT="${OUTPUT_ROOT:-${WORKSPACE_DIR}/logs/p3_calibration/${TIMESTAMP}}"
 BAG_DIR="${OUTPUT_ROOT}/${SAFE_LABEL}"
 
 cd "$WORKSPACE_DIR"
+set +u
 source tools/setup_local.sh
+set -u
 
 if ! ros2 topic list 2>/dev/null | grep -qx "/image_raw"; then
   echo "required topic /image_raw is not available" >&2
@@ -46,11 +48,8 @@ printf '{\n  "label": "%s",\n  "duration_s": %s,\n  "bag": "%s"\n}\n' \
   "$LABEL" "$DURATION" "$BAG_DIR" > "${OUTPUT_ROOT}/${SAFE_LABEL}.metadata.json"
 
 echo "Recording ${LABEL} for ${DURATION}s: ${BAG_DIR}"
-set +e
-timeout --signal=INT --kill-after=5s "$DURATION" \
-  ros2 bag record \
+ros2 bag record \
   --output "$BAG_DIR" \
-  --max-cache-size 0 \
   /image_raw \
   /camera_info \
   /detector/armors \
@@ -61,12 +60,36 @@ timeout --signal=INT --kill-after=5s "$DURATION" \
   /serial_driver/trajectory \
   /serial_driver/planner_status \
   /tf \
-  /tf_static
+  /tf_static &
+RECORDER_PID=$!
+
+cleanup_recorder() {
+  if kill -0 "$RECORDER_PID" 2>/dev/null; then
+    kill -INT "$RECORDER_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup_recorder INT TERM
+
+sleep "$DURATION"
+cleanup_recorder
+for _ in $(seq 1 40); do
+  if ! kill -0 "$RECORDER_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.25
+done
+if kill -0 "$RECORDER_PID" 2>/dev/null; then
+  echo "ros2 bag record did not stop within 10 seconds" >&2
+  kill -TERM "$RECORDER_PID" 2>/dev/null || true
+fi
+set +e
+wait "$RECORDER_PID"
 RECORD_RC=$?
 set -e
-if [[ "$RECORD_RC" -ne 0 && "$RECORD_RC" -ne 124 ]]; then
-  echo "ros2 bag record failed with exit code ${RECORD_RC}" >&2
-  exit "$RECORD_RC"
+trap - INT TERM
+if [[ ! -f "${BAG_DIR}/metadata.yaml" ]]; then
+  echo "ros2 bag record did not create a complete bag (exit ${RECORD_RC})" >&2
+  exit 1
 fi
 
 python3 tools/p3_analyze_bag.py "$BAG_DIR" \

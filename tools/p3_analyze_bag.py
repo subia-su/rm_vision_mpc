@@ -32,6 +32,11 @@ def percentile(values, fraction):
   return ordered[index]
 
 
+def median(values):
+  value = percentile(values, 0.50)
+  return value
+
+
 def timing_stats(header_stamps, receive_stamps):
   header_steps = [
     (header_stamps[i] - header_stamps[i - 1]) / 1e6
@@ -180,13 +185,22 @@ def main():
   }
 
   target_receives = [receive for receive, _ in targets]
-  vision_ages = nearest_delta_ms(image_stamps, target_receives)
-  summary["target_to_nearest_image_header_ms"] = {
-    "count": len(vision_ages),
-    "p50": percentile(vision_ages, 0.50),
-    "p95": percentile(vision_ages, 0.95),
-    "max_abs": max(map(abs, vision_ages), default=None),
+  target_headers = [stamp_ns(msg) for _, msg in targets]
+  target_receive_ages = nearest_delta_ms(image_stamps, target_receives)
+  target_header_offsets = nearest_delta_ms(image_stamps, target_headers)
+  summary["target_receive_to_nearest_image_header_ms"] = {
+    "count": len(target_receive_ages),
+    "p50": percentile(target_receive_ages, 0.50),
+    "p95": percentile(target_receive_ages, 0.95),
+    "max_abs": max(map(abs, target_receive_ages), default=None),
   }
+  summary["target_header_to_nearest_image_header_ms"] = {
+    "count": len(target_header_offsets),
+    "p50": percentile(target_header_offsets, 0.50),
+    "p95": percentile(target_header_offsets, 0.95),
+    "max_abs": max(map(abs, target_header_offsets), default=None),
+  }
+  summary["target_header_to_receive"] = timing_stats(target_headers, target_receives)
 
   target_z = [
     float(msg.position.z) for _, msg in targets
@@ -196,6 +210,8 @@ def main():
     float(msg.pnp_quality) for _, msg in targets
     if msg.tracking and math.isfinite(msg.pnp_quality)
   ]
+  target_x = [float(msg.position.x) for _, msg in targets if msg.tracking]
+  target_y = [float(msg.position.y) for _, msg in targets if msg.tracking]
   summary["tracker"] = {
     "target_messages": len(targets),
     "tracking_ratio": (
@@ -206,6 +222,11 @@ def main():
     "target_z_min": min(target_z, default=None),
     "target_z_max": max(target_z, default=None),
     "target_z_p2p": (max(target_z) - min(target_z)) if target_z else None,
+    "target_x_median": median(target_x),
+    "target_y_median": median(target_y),
+    "target_z_median": median(target_z),
+    "target_xy_distance_median": (
+      math.hypot(median(target_x), median(target_y)) if target_x and target_y else None),
     "pnp_quality_p50": percentile(target_quality, 0.50),
     "pnp_quality_p95": percentile(target_quality, 0.95),
   }
@@ -267,6 +288,7 @@ def main():
     "target_z_p2p_m": (max(z_values) - min(z_values) if z_values else None),
     "command_pitch_p2p_rad": (
       max(command_pitch) - min(command_pitch) if command_pitch else None),
+    "gimbal_pitch_median_rad": median(pitch_values),
   }
 
   output = args.output or args.bag / "p3_summary.json"

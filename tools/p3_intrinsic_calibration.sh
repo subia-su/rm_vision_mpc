@@ -36,7 +36,9 @@ if [[ -z "${DISPLAY:-}" ]]; then
 fi
 
 cd "$WORKSPACE_DIR"
+set +u
 source tools/setup_local.sh
+set -u
 ros2 pkg executables camera_calibration | grep -q cameracalibrator || {
   echo "cameracalibrator is not installed" >&2
   exit 1

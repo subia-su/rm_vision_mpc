@@ -53,6 +53,16 @@ def main():
   checks["image_latency_p95_under_50ms"] = all(
     value is None or value <= 50.0
     for value in (capture["image_latency_p95_ms"] for capture in captures))
+  for distance in (2, 4, 6, 8):
+    label = f"static_{distance}m"
+    if label not in by_label:
+      checks[f"{label}_tracking"] = False
+      continue
+    capture = by_label[label]
+    tracking = number(capture["tracking_ratio"])
+    accepted = number(capture["measurement_accepted_ratio"])
+    checks[f"{label}_tracking"] = tracking is not None and tracking >= 0.95
+    checks[f"{label}_measurement_accepted"] = accepted is not None and accepted >= 0.90
 
   intrinsics_status_path = session / "intrinsics.status.json"
   intrinsics = (
