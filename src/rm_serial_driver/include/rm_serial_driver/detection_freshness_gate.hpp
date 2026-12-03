@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <limits>
 
 namespace rm_serial_driver
@@ -12,6 +13,13 @@ struct DetectionFreshnessConfig
   std::uint64_t timeout_ns = 60'000'000ULL;
   std::size_t required_consecutive_frames = 3;
 };
+
+inline bool detectionWithinImageRadius(double distance_px, double max_distance_px)
+{
+  return std::isfinite(distance_px) && distance_px >= 0.0 &&
+         std::isfinite(max_distance_px) && max_distance_px > 0.0 &&
+         distance_px <= max_distance_px;
+}
 
 class DetectionFreshnessGate
 {

@@ -96,7 +96,10 @@ private:
   std::mutex detection_mutex_;
   std::unique_ptr<DetectionFreshnessGate> detection_gate_;
   double detection_timeout_ms_ = 60.0;
+  double detection_max_image_radius_px_ = 240.0;
+  double tracker_reset_after_detection_loss_ms_ = 150.0;
   std::size_t detection_required_frames_ = 3;
+  bool tracker_reset_latched_ = false;
 
   // For debug usage
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr latency_pub_;

@@ -36,5 +36,8 @@ int main()
 
   gate.reset();
   assert(gate.consecutive_frames() == 0 && !gate.ready(600));
+  assert(rm_serial_driver::detectionWithinImageRadius(200.0, 240.0));
+  assert(!rm_serial_driver::detectionWithinImageRadius(250.0, 240.0));
+  assert(!rm_serial_driver::detectionWithinImageRadius(NAN, 240.0));
   std::cout << "Detection freshness gate: stale/reacquire/clock-wrap-safe PASS\n";
 }
