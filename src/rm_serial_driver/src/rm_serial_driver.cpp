@@ -159,6 +159,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     this->create_publisher<std_msgs::msg::Float64MultiArray>("/serial_driver/trajectory", 10);
   reference_pub_ =
     this->create_publisher<std_msgs::msg::Float64MultiArray>("/serial_driver/reference_debug", 10);
+  gimbal_rate_debug_pub_ =
+    this->create_publisher<std_msgs::msg::Float64MultiArray>("/serial_driver/gimbal_rate", 10);
   planner_status_pub_ =
     this->create_publisher<std_msgs::msg::String>("/serial_driver/planner_status", 10);
   if (mpc_frame_enabled_) {
@@ -242,6 +244,9 @@ void RMSerialDriver::receiveData()
       for (std::size_t i = 0; i < received; ++i) {
         ExtendedReceivePacket extended{};
         if (extended_parser.push(data[i], extended)) {
+          const double yaw_rate = from_fixed16(extended.yaw_rate);
+          const double pitch_rate = from_fixed16(extended.pitch_rate);
+          const double roll_rate = from_fixed16(extended.roll_rate);
           std::lock_guard<std::mutex> lock(feedback_mutex_);
           const auto now_ns =
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -250,15 +255,21 @@ void RMSerialDriver::receiveData()
           feedback_observation_.roll = from_fixed16(extended.roll);
           feedback_observation_.pitch = from_fixed16(extended.pitch);
           feedback_observation_.yaw = from_fixed16(extended.yaw);
-          feedback_observation_.roll_rate = from_fixed16(extended.roll_rate);
-          feedback_observation_.pitch_rate = from_fixed16(extended.pitch_rate);
-          feedback_observation_.yaw_rate = from_fixed16(extended.yaw_rate);
+          feedback_observation_.roll_rate = roll_rate;
+          feedback_observation_.pitch_rate = pitch_rate;
+          feedback_observation_.yaw_rate = yaw_rate;
           feedback_observation_.mcu_time_ms = extended.mcu_time_ms;
           feedback_observation_.extended_sequence = extended.sequence;
           feedback_observation_.rates_available = true;
           feedback_state_.add_measured(
             now_ns, feedback_observation_.yaw, feedback_observation_.pitch,
             feedback_observation_.yaw_rate, feedback_observation_.pitch_rate);
+          std_msgs::msg::Float64MultiArray rates;
+          rates.data = {
+            yaw_rate, pitch_rate, roll_rate,
+            static_cast<double>(extended.sequence),
+            static_cast<double>(extended.mcu_time_ms)};
+          gimbal_rate_debug_pub_->publish(rates);
         }
         ReceivePacket packet{};
         if (parser.push(data[i], packet)) {
