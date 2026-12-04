@@ -11,6 +11,8 @@ int main()
   rm_serial_driver::TargetHeightGuardConfig config;
   config.max_vertical_speed_mps = 0.35;
   config.hold_timeout_s = 1.0;
+  config.filter_time_constant_s = 0.12;
+  config.median_window = 7;
   rm_serial_driver::TargetHeightGuard guard(config);
 
   auto state = guard.update("3", 10.0, 0.40, 0.08, 0.10);
@@ -41,7 +43,7 @@ int main()
     }
   }
   const auto bounds = std::minmax_element(smooth_z.begin(), smooth_z.end());
-  assert(*bounds.second - *bounds.first < 0.005);
+  assert(*bounds.second - *bounds.first < 0.015);
 
   std::cout << "Target height guard: rate limit/id/gap PASS\n";
 }

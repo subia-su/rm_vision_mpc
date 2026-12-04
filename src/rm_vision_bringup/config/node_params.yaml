@@ -42,16 +42,20 @@
     aim.target_yaw_reversal_window_ms: 500.0
     aim.target_yaw_unstable_hold_ms: 300.0
     aim.target_yaw_max_reversals: 2
+    aim.target_stable_yaw_filter_time_constant_s: 0.10
+    aim.target_stable_yaw_rate_threshold_rad_s: 0.50
     aim.target_max_vertical_speed_mps: 0.35
     aim.target_height_hold_timeout_s: 1.0
-    aim.target_height_filter_time_constant_s: 0.30
-    aim.target_height_median_window: 5
+    aim.target_height_filter_time_constant_s: 0.12
+    aim.target_height_median_window: 7
     mpc.angle_weight: 30.0
     mpc.speed_weight: 0.8
     mpc.acceleration_weight: 0.04
     mpc.jerk_weight: 0.2
     aim.bullet_speed: 25.0
-    aim.system_delay: 0.03
+    # Measured plan-to-gimbal phase lag is ~150 ms; compensate the dominant
+    # servo/transport delay without adding it to the feedback controller gains.
+    aim.system_delay: 0.12
     aim.gravity: 9.80665
     trajectory.ttl_ms: 40
     trajectory.transport_age_ms: 2

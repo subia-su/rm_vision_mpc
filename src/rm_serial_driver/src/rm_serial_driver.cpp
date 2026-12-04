@@ -92,14 +92,18 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.target_yaw_unstable_hold_ms", 300.0, startup_only);
   target_yaw_max_reversals_ = static_cast<std::size_t>(
     declare_parameter<int>("aim.target_yaw_max_reversals", 2, startup_only));
+  const double target_stable_yaw_filter_time_constant =
+    declare_parameter("aim.target_stable_yaw_filter_time_constant_s", 0.10, startup_only);
+  const double target_stable_yaw_rate_threshold =
+    declare_parameter("aim.target_stable_yaw_rate_threshold_rad_s", 0.50, startup_only);
   const double target_height_max_vertical_speed =
     declare_parameter("aim.target_max_vertical_speed_mps", 0.35, startup_only);
   const double target_height_hold_timeout =
     declare_parameter("aim.target_height_hold_timeout_s", 1.0, startup_only);
   const double target_height_filter_time_constant =
-    declare_parameter("aim.target_height_filter_time_constant_s", 0.30, startup_only);
+    declare_parameter("aim.target_height_filter_time_constant_s", 0.12, startup_only);
   const int target_height_median_window =
-    declare_parameter("aim.target_height_median_window", 5, startup_only);
+    declare_parameter("aim.target_height_median_window", 7, startup_only);
   MpcLimits limits;
   limits.yaw_speed = declare_parameter("mpc.yaw_speed_limit", 5.0, startup_only);
   limits.pitch_speed = declare_parameter("mpc.pitch_speed_limit", 0.6, startup_only);
@@ -126,7 +130,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     target_yaw_reversal_window_ms_ <= 0.0 || target_yaw_reversal_window_ms_ > 2000.0 ||
     !std::isfinite(target_yaw_unstable_hold_ms_) || target_yaw_unstable_hold_ms_ < 0.0 ||
     target_yaw_unstable_hold_ms_ > 2000.0 || target_yaw_max_reversals_ < 1 ||
-    target_yaw_max_reversals_ > 20 || !std::isfinite(target_height_max_vertical_speed) ||
+    target_yaw_max_reversals_ > 20 || !std::isfinite(target_stable_yaw_filter_time_constant) ||
+    target_stable_yaw_filter_time_constant <= 0.0 || target_stable_yaw_filter_time_constant > 1.0 ||
+    !std::isfinite(target_stable_yaw_rate_threshold) || target_stable_yaw_rate_threshold <= 0.0 ||
+    target_stable_yaw_rate_threshold > 5.0 || !std::isfinite(target_height_max_vertical_speed) ||
     target_height_max_vertical_speed <= 0.0 || target_height_max_vertical_speed > 2.0 ||
     !std::isfinite(target_height_hold_timeout) || target_height_hold_timeout <= 0.0 ||
     target_height_hold_timeout > 5.0 || !std::isfinite(target_height_filter_time_constant) ||
@@ -144,6 +151,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   yaw_guard_config.unstable_hold_ns =
     static_cast<std::uint64_t>(target_yaw_unstable_hold_ms_ * 1'000'000.0);
   yaw_guard_config.max_reversals = target_yaw_max_reversals_;
+  yaw_guard_config.stable_yaw_filter_time_constant_s = target_stable_yaw_filter_time_constant;
+  yaw_guard_config.stable_yaw_rate_threshold_rad_s = target_stable_yaw_rate_threshold;
   target_yaw_guard_ = std::make_unique<TargetYawRateGuard>(yaw_guard_config);
   TargetHeightGuardConfig height_guard_config;
   height_guard_config.max_vertical_speed_mps = target_height_max_vertical_speed;
@@ -165,8 +174,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     detection_timeout_ms_, detection_max_image_radius_px_, detection_required_frames_);
   RCLCPP_INFO(get_logger(), "Detection gate minimum PnP quality: %.2f", detection_min_pnp_quality_);
   RCLCPP_INFO(
-    get_logger(), "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms",
-    target_yaw_max_reversals_, target_yaw_reversal_window_ms_, target_yaw_unstable_hold_ms_);
+    get_logger(),
+    "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms, filter %.2f s below %.2f rad/s",
+    target_yaw_max_reversals_, target_yaw_reversal_window_ms_, target_yaw_unstable_hold_ms_,
+    target_stable_yaw_filter_time_constant, target_stable_yaw_rate_threshold);
   RCLCPP_INFO(
     get_logger(), "Target height guard: %.2f m/s, hold %.2f s, filter %.2f s, median %d",
     target_height_max_vertical_speed, target_height_hold_timeout,

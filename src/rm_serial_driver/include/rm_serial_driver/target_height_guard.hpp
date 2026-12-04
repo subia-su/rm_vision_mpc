@@ -14,8 +14,8 @@ struct TargetHeightGuardConfig
 {
   double max_vertical_speed_mps = 0.35;
   double hold_timeout_s = 1.0;
-  double filter_time_constant_s = 0.30;
-  std::size_t median_window = 5;
+  double filter_time_constant_s = 0.12;
+  std::size_t median_window = 7;
 };
 
 struct TargetHeightState
