@@ -29,32 +29,32 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
   const double confidence_reference = this->declare_parameter("ekf.confidence_reference", 0.7);
   const double confidence_min_scale = this->declare_parameter("ekf.confidence_r_min_scale", 0.25);
   const double confidence_max_scale = this->declare_parameter("ekf.confidence_r_max_scale", 4.0);
-  const int pending_confirmations = this->declare_parameter("tracker.pending_confirmations", 2);
+  const int pending_confirmations = this->declare_parameter("tracker.pending_confirmations", 4);
   const double pending_max_age_seconds =
     this->declare_parameter("tracker.pending_max_age_seconds", 0.25);
-  const double min_pnp_quality = this->declare_parameter("tracker.min_pnp_quality", 0.01);
+  const double min_pnp_quality = this->declare_parameter("tracker.min_pnp_quality", 0.15);
   const double pnp_position_std_reference_m =
     this->declare_parameter("tracker.pnp_position_std_reference_m", 0.10);
   const double pnp_yaw_std_reference_rad =
     this->declare_parameter("tracker.pnp_yaw_std_reference_rad", 0.10);
-  const double max_z_innovation_m =
-    this->declare_parameter("tracker.max_z_innovation_m", 0.25);
+  const double max_z_innovation_m = this->declare_parameter("tracker.max_z_innovation_m", 0.12);
+  const double jump_min_pnp_quality = this->declare_parameter("tracker.jump_min_pnp_quality", 0.45);
   if (
     pending_confirmations < 1 || pending_confirmations > 10 ||
     !std::isfinite(pending_max_age_seconds) || pending_max_age_seconds <= 0.0 ||
-    pending_max_age_seconds > 0.5 || !std::isfinite(min_pnp_quality) ||
-    min_pnp_quality < 0.0 || min_pnp_quality > 1.0 ||
-    !std::isfinite(pnp_position_std_reference_m) || pnp_position_std_reference_m <= 0.0 ||
-    !std::isfinite(pnp_yaw_std_reference_rad) || pnp_yaw_std_reference_rad <= 0.0 ||
-    !std::isfinite(max_z_innovation_m) || max_z_innovation_m <= 0.0)
-  {
+    pending_max_age_seconds > 0.5 || !std::isfinite(min_pnp_quality) || min_pnp_quality < 0.0 ||
+    min_pnp_quality > 1.0 || !std::isfinite(pnp_position_std_reference_m) ||
+    pnp_position_std_reference_m <= 0.0 || !std::isfinite(pnp_yaw_std_reference_rad) ||
+    pnp_yaw_std_reference_rad <= 0.0 || !std::isfinite(max_z_innovation_m) ||
+    max_z_innovation_m <= 0.0 || !std::isfinite(jump_min_pnp_quality) ||
+    jump_min_pnp_quality < 0.0 || jump_min_pnp_quality > 1.0) {
     throw std::invalid_argument("Invalid PnP confirmation or measurement-noise parameters");
   }
   tracker_ = std::make_unique<Tracker>(
     max_match_distance, max_match_yaw_diff, confidence_reference, confidence_min_scale,
-    confidence_max_scale, static_cast<std::size_t>(pending_confirmations),
-    pending_max_age_seconds, min_pnp_quality, pnp_position_std_reference_m,
-    pnp_yaw_std_reference_rad, max_z_innovation_m);
+    confidence_max_scale, static_cast<std::size_t>(pending_confirmations), pending_max_age_seconds,
+    min_pnp_quality, pnp_position_std_reference_m, pnp_yaw_std_reference_rad, max_z_innovation_m,
+    jump_min_pnp_quality);
   tracker_->tracking_thres = this->declare_parameter("tracker.tracking_thres", 5);
   lost_time_thres_ = this->declare_parameter("tracker.lost_time_thres", 0.3);
 
@@ -64,17 +64,17 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
   // measurement: xa, ya, za, yaw
   // f - Process function
   auto f = [this](const Eigen::VectorXd & x) {
-      Eigen::VectorXd x_new = x;
-      x_new(0) += x(1) * dt_;
-      x_new(2) += x(3) * dt_;
-      x_new(4) += x(5) * dt_;
-      x_new(6) += x(7) * dt_;
-      return x_new;
-    };
+    Eigen::VectorXd x_new = x;
+    x_new(0) += x(1) * dt_;
+    x_new(2) += x(3) * dt_;
+    x_new(4) += x(5) * dt_;
+    x_new(6) += x(7) * dt_;
+    return x_new;
+  };
   // J_f - Jacobian of process function
   auto j_f = [this](const Eigen::VectorXd &) {
-      Eigen::MatrixXd f(9, 9);
-      // clang-format off
+    Eigen::MatrixXd f(9, 9);
+    // clang-format off
       f << 1, dt_, 0, 0, 0, 0, 0, 0, 0,
         0, 1, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 1, dt_, 0, 0, 0, 0, 0,
@@ -84,43 +84,43 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
         0, 0, 0, 0, 0, 0, 1, dt_, 0,
         0, 0, 0, 0, 0, 0, 0, 1, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 1;
-      // clang-format on
-      return f;
-    };
+    // clang-format on
+    return f;
+  };
   // h - Observation function
   auto h = [](const Eigen::VectorXd & x) {
-      Eigen::VectorXd z(4);
-      double xc = x(0), yc = x(2), yaw = x(6), r = x(8);
-      z(0) = xc - r * cos(yaw); // xa
-      z(1) = yc - r * sin(yaw); // ya
-      z(2) = x(4);             // za
-      z(3) = x(6);             // yaw
-      return z;
-    };
+    Eigen::VectorXd z(4);
+    double xc = x(0), yc = x(2), yaw = x(6), r = x(8);
+    z(0) = xc - r * cos(yaw);  // xa
+    z(1) = yc - r * sin(yaw);  // ya
+    z(2) = x(4);               // za
+    z(3) = x(6);               // yaw
+    return z;
+  };
   // J_h - Jacobian of observation function
   auto j_h = [](const Eigen::VectorXd & x) {
-      Eigen::MatrixXd h(4, 9);
-      double yaw = x(6), r = x(8);
-      // clang-format off
+    Eigen::MatrixXd h(4, 9);
+    double yaw = x(6), r = x(8);
+    // clang-format off
       //    xc   v_xc yc   v_yc za   v_za yaw         v_yaw r
       h << 1, 0, 0, 0, 0, 0, r * sin(yaw), 0, -cos(yaw),
         0, 0, 1, 0, 0, 0, -r * cos(yaw), 0, -sin(yaw),
         0, 0, 0, 0, 1, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 1, 0, 0;
-      // clang-format on
-      return h;
-    };
+    // clang-format on
+    return h;
+  };
   // update_Q - process noise covariance matrix
   s2qxyz_ = declare_parameter("ekf.sigma2_q_xyz", 20.0);
   s2qyaw_ = declare_parameter("ekf.sigma2_q_yaw", 100.0);
   s2qr_ = declare_parameter("ekf.sigma2_q_r", 800.0);
   auto u_q = [this]() {
-      Eigen::MatrixXd q(9, 9);
-      double t = dt_, x = s2qxyz_, y = s2qyaw_, r = s2qr_;
-      double q_x_x = pow(t, 4) / 4 * x, q_x_vx = pow(t, 3) / 2 * x, q_vx_vx = pow(t, 2) * x;
-      double q_y_y = pow(t, 4) / 4 * y, q_y_vy = pow(t, 3) / 2 * x, q_vy_vy = pow(t, 2) * y;
-      double q_r = pow(t, 4) / 4 * r;
-      // clang-format off
+    Eigen::MatrixXd q(9, 9);
+    double t = dt_, x = s2qxyz_, y = s2qyaw_, r = s2qr_;
+    double q_x_x = pow(t, 4) / 4 * x, q_x_vx = pow(t, 3) / 2 * x, q_vx_vx = pow(t, 2) * x;
+    double q_y_y = pow(t, 4) / 4 * y, q_y_vy = pow(t, 3) / 2 * x, q_vy_vy = pow(t, 2) * y;
+    double q_r = pow(t, 4) / 4 * r;
+    // clang-format off
       //    xc      v_xc    yc      v_yc    za      v_za    yaw     v_yaw   r
       q << q_x_x, q_x_vx, 0, 0, 0, 0, 0, 0, 0,
         q_x_vx, q_vx_vx, 0, 0, 0, 0, 0, 0, 0,
@@ -131,18 +131,18 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
         0, 0, 0, 0, 0, 0, q_y_y, q_y_vy, 0,
         0, 0, 0, 0, 0, 0, q_y_vy, q_vy_vy, 0,
         0, 0, 0, 0, 0, 0, 0, 0, q_r;
-      // clang-format on
-      return q;
-    };
+    // clang-format on
+    return q;
+  };
   // update_R - measurement noise covariance matrix
   r_xyz_factor = declare_parameter("ekf.r_xyz_factor", 0.05);
   r_yaw = declare_parameter("ekf.r_yaw", 0.02);
   auto u_r = [this](const Eigen::VectorXd & z) {
-      Eigen::DiagonalMatrix<double, 4> r;
-      double x = r_xyz_factor;
-      r.diagonal() << abs(x * z[0]), abs(x * z[1]), abs(x * z[2]), r_yaw;
-      return r;
-    };
+    Eigen::DiagonalMatrix<double, 4> r;
+    double x = r_xyz_factor;
+    r.diagonal() << abs(x * z[0]), abs(x * z[1]), abs(x * z[2]), r_yaw;
+    return r;
+  };
   // P - error estimate covariance matrix
   Eigen::DiagonalMatrix<double, 9> p0;
   p0.setIdentity();
@@ -154,8 +154,8 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
   using std::placeholders::_3;
   reset_tracker_srv_ = this->create_service<std_srvs::srv::Trigger>(
     "/tracker/reset", [this](
-      const std_srvs::srv::Trigger::Request::SharedPtr,
-      std_srvs::srv::Trigger::Response::SharedPtr response) {
+                        const std_srvs::srv::Trigger::Request::SharedPtr,
+                        std_srvs::srv::Trigger::Response::SharedPtr response) {
       tracker_->tracker_state = Tracker::LOST;
       response->success = true;
       RCLCPP_INFO(this->get_logger(), "Tracker reset!");
@@ -238,8 +238,8 @@ void ArmorTrackerNode::armorsCallback(const auto_aim_interfaces::msg::Armors::Sh
       armors_msg->armors.begin(), armors_msg->armors.end(),
       [this](const auto_aim_interfaces::msg::Armor & armor) {
         return abs(armor.pose.position.z) > 1.2 ||
-        Eigen::Vector2d(armor.pose.position.x, armor.pose.position.y).norm() >
-        max_armor_distance_;
+               Eigen::Vector2d(armor.pose.position.x, armor.pose.position.y).norm() >
+                 max_armor_distance_;
       }),
     armors_msg->armors.end());
 
@@ -287,8 +287,7 @@ void ArmorTrackerNode::armorsCallback(const auto_aim_interfaces::msg::Armors::Sh
       target_msg.tracking = false;
     } else if (
       tracker_->tracker_state == Tracker::TRACKING ||
-      tracker_->tracker_state == Tracker::TEMP_LOST)
-    {
+      tracker_->tracker_state == Tracker::TEMP_LOST) {
       target_msg.tracking = true;
       // Fill target message
       const auto & state = tracker_->target_state;

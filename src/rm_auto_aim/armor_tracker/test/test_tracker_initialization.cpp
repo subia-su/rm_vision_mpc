@@ -45,38 +45,39 @@ auto_aim_interfaces::msg::Armors::SharedPtr armorAt(
 rm_auto_aim::Tracker configuredTracker()
 {
   rm_auto_aim::Tracker tracker(1.0, 2.0);
+  tracker.lost_thres = 100;
   auto f = [](const Eigen::VectorXd & x) {
-      Eigen::VectorXd next = x;
-      next(0) += x(1) * 0.01;
-      next(2) += x(3) * 0.01;
-      next(4) += x(5) * 0.01;
-      next(6) += x(7) * 0.01;
-      return next;
-    };
+    Eigen::VectorXd next = x;
+    next(0) += x(1) * 0.01;
+    next(2) += x(3) * 0.01;
+    next(4) += x(5) * 0.01;
+    next(6) += x(7) * 0.01;
+    return next;
+  };
   auto j_f = [](const Eigen::VectorXd &) {
-      Eigen::MatrixXd matrix = Eigen::MatrixXd::Identity(9, 9);
-      matrix(0, 1) = matrix(2, 3) = matrix(4, 5) = matrix(6, 7) = 0.01;
-      return matrix;
-    };
+    Eigen::MatrixXd matrix = Eigen::MatrixXd::Identity(9, 9);
+    matrix(0, 1) = matrix(2, 3) = matrix(4, 5) = matrix(6, 7) = 0.01;
+    return matrix;
+  };
   auto h = [](const Eigen::VectorXd & x) {
-      Eigen::VectorXd measurement(4);
-      measurement << x(0) - x(8) * std::cos(x(6)), x(2) - x(8) * std::sin(x(6)), x(4), x(6);
-      return measurement;
-    };
+    Eigen::VectorXd measurement(4);
+    measurement << x(0) - x(8) * std::cos(x(6)), x(2) - x(8) * std::sin(x(6)), x(4), x(6);
+    return measurement;
+  };
   auto j_h = [](const Eigen::VectorXd & x) {
-      Eigen::MatrixXd matrix = Eigen::MatrixXd::Zero(4, 9);
-      matrix(0, 0) = 1;
-      matrix(0, 6) = x(8) * std::sin(x(6));
-      matrix(0, 8) = -std::cos(x(6));
-      matrix(1, 2) = 1;
-      matrix(1, 6) = -x(8) * std::cos(x(6));
-      matrix(1, 8) = -std::sin(x(6));
-      matrix(2, 4) = 1;
-      matrix(3, 6) = 1;
-      return matrix;
-    };
-  auto q = []() {return Eigen::MatrixXd::Identity(9, 9) * 1.0e-4;};
-  auto r = [](const Eigen::VectorXd &) {return Eigen::MatrixXd::Identity(4, 4) * 1.0e-2;};
+    Eigen::MatrixXd matrix = Eigen::MatrixXd::Zero(4, 9);
+    matrix(0, 0) = 1;
+    matrix(0, 6) = x(8) * std::sin(x(6));
+    matrix(0, 8) = -std::cos(x(6));
+    matrix(1, 2) = 1;
+    matrix(1, 6) = -x(8) * std::cos(x(6));
+    matrix(1, 8) = -std::sin(x(6));
+    matrix(2, 4) = 1;
+    matrix(3, 6) = 1;
+    return matrix;
+  };
+  auto q = []() { return Eigen::MatrixXd::Identity(9, 9) * 1.0e-4; };
+  auto r = [](const Eigen::VectorXd &) { return Eigen::MatrixXd::Identity(4, 4) * 1.0e-2; };
   tracker.ekf =
     rm_auto_aim::ExtendedKalmanFilter(f, h, j_f, j_h, q, r, Eigen::MatrixXd::Identity(9, 9));
   return tracker;
@@ -116,6 +117,11 @@ TEST(TrackerInitialization, ConfirmsConsistentLargePositionJump)
   EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
 
   tracker.update(armorAt(2.02, 80'000'000U));
+  EXPECT_FALSE(tracker.measurement_accepted);
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
+
+  tracker.update(armorAt(2.01, 100'000'000U));
+  tracker.update(armorAt(2.03, 120'000'000U));
   EXPECT_TRUE(tracker.measurement_accepted);
   EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
 }
@@ -136,7 +142,79 @@ TEST(TrackerInitialization, HoldsSingleFrameHeightSpike)
   EXPECT_LT(std::abs(tracker.target_state(4)), 0.05);
 
   tracker.update(armorAt(0.0, 80'000'000U, 0.42));
+  EXPECT_FALSE(tracker.measurement_accepted);
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
+  EXPECT_LT(std::abs(tracker.target_state(4)), 0.05);
+
+  tracker.update(armorAt(0.0, 100'000'000U, 0.41));
+  tracker.update(armorAt(0.0, 120'000'000U, 0.43));
   EXPECT_TRUE(tracker.measurement_accepted);
   EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
   EXPECT_NEAR(tracker.target_state(4), 0.42, 0.02);
+}
+
+TEST(TrackerInitialization, RejectsAmbiguousPendingPositionJump)
+{
+  auto tracker = configuredTracker();
+  tracker.tracking_thres = 1;
+
+  tracker.init(armorAt(0.0, 0U));
+  tracker.update(armorAt(0.0, 20'000'000U));
+  tracker.update(armorAt(0.0, 40'000'000U));
+  ASSERT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
+
+  const double initial_z = tracker.target_state(4);
+  auto first = armorAt(2.0, 60'000'000U);
+  first->armors[0].pnp_ambiguous = true;
+  tracker.update(first);
+  auto second = armorAt(2.02, 80'000'000U);
+  second->armors[0].pnp_ambiguous = true;
+  tracker.update(second);
+
+  EXPECT_FALSE(tracker.measurement_accepted);
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
+  EXPECT_NEAR(tracker.target_state(4), initial_z, 0.05);
+}
+
+TEST(TrackerInitialization, RejectsLowQualityPendingPositionJump)
+{
+  auto tracker = configuredTracker();
+  tracker.tracking_thres = 1;
+
+  tracker.init(armorAt(0.0, 0U));
+  tracker.update(armorAt(0.0, 20'000'000U));
+  tracker.update(armorAt(0.0, 40'000'000U));
+  ASSERT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
+
+  const double initial_z = tracker.target_state(4);
+  for (std::uint32_t index = 3; index < 7; ++index) {
+    auto message = armorAt(2.0, index * 20'000'000U);
+    message->armors[0].pnp_quality = 0.30F;
+    tracker.update(message);
+  }
+
+  EXPECT_FALSE(tracker.measurement_accepted);
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
+  EXPECT_NEAR(tracker.target_state(4), initial_z, 0.05);
+}
+
+TEST(TrackerInitialization, RejectsLowQualityHeightJump)
+{
+  auto tracker = configuredTracker();
+  tracker.tracking_thres = 1;
+
+  tracker.init(armorAt(0.0, 0U));
+  tracker.update(armorAt(0.0, 20'000'000U));
+  tracker.update(armorAt(0.0, 40'000'000U));
+  ASSERT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
+
+  for (std::uint32_t index = 3; index < 7; ++index) {
+    auto message = armorAt(0.0, index * 20'000'000U, 0.40 + 0.01 * index);
+    message->armors[0].pnp_quality = 0.30F;
+    tracker.update(message);
+  }
+
+  EXPECT_FALSE(tracker.measurement_accepted);
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
+  EXPECT_LT(std::abs(tracker.target_state(4)), 0.05);
 }

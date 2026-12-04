@@ -90,11 +90,10 @@ std::array<double, 4> rotationToQuaternion(const cv::Mat & rotation)
     z = (rotation.at<double>(1, 0) - rotation.at<double>(0, 1)) / s;
   } else if (
     rotation.at<double>(0, 0) > rotation.at<double>(1, 1) &&
-    rotation.at<double>(0, 0) > rotation.at<double>(2, 2))
-  {
+    rotation.at<double>(0, 0) > rotation.at<double>(2, 2)) {
     const double s =
       std::sqrt(
-      1.0 + rotation.at<double>(0, 0) - rotation.at<double>(1, 1) - rotation.at<double>(2, 2)) *
+        1.0 + rotation.at<double>(0, 0) - rotation.at<double>(1, 1) - rotation.at<double>(2, 2)) *
       2.0;
     w = (rotation.at<double>(2, 1) - rotation.at<double>(1, 2)) / s;
     x = 0.25 * s;
@@ -103,7 +102,7 @@ std::array<double, 4> rotationToQuaternion(const cv::Mat & rotation)
   } else if (rotation.at<double>(1, 1) > rotation.at<double>(2, 2)) {
     const double s =
       std::sqrt(
-      1.0 + rotation.at<double>(1, 1) - rotation.at<double>(0, 0) - rotation.at<double>(2, 2)) *
+        1.0 + rotation.at<double>(1, 1) - rotation.at<double>(0, 0) - rotation.at<double>(2, 2)) *
       2.0;
     w = (rotation.at<double>(0, 2) - rotation.at<double>(2, 0)) / s;
     x = (rotation.at<double>(0, 1) + rotation.at<double>(1, 0)) / s;
@@ -112,7 +111,7 @@ std::array<double, 4> rotationToQuaternion(const cv::Mat & rotation)
   } else {
     const double s =
       std::sqrt(
-      1.0 + rotation.at<double>(2, 2) - rotation.at<double>(0, 0) - rotation.at<double>(1, 1)) *
+        1.0 + rotation.at<double>(2, 2) - rotation.at<double>(0, 0) - rotation.at<double>(1, 1)) *
       2.0;
     w = (rotation.at<double>(1, 0) - rotation.at<double>(0, 1)) / s;
     x = (rotation.at<double>(0, 2) + rotation.at<double>(2, 0)) / s;
@@ -127,17 +126,16 @@ std::array<double, 4> rotationToQuaternion(const cv::Mat & rotation)
 class Yolo26DnnNode : public rclcpp::Node
 {
 public:
-  explicit Yolo26DnnNode(const rclcpp::NodeOptions & options)
-  : Node("armor_detector", options)
+  explicit Yolo26DnnNode(const rclcpp::NodeOptions & options) : Node("armor_detector", options)
   {
     const std::string armor_detector_share =
       ament_index_cpp::get_package_share_directory("armor_detector");
     const std::string backend = this->declare_parameter<std::string>("dnn.backend", "opencv_dnn");
     const bool use_openvino = backend == "openvino_fp32" || backend == "openvino_int8";
     const std::string default_model =
-      backend == "openvino_int8" ? armor_detector_share + "/model/yolo26_obb_int8.xml" :
-      use_openvino ? armor_detector_share + "/model/yolo26_obb_fp32.xml" :
-      armor_detector_share + "/model/yolo26_obb.onnx";
+      backend == "openvino_int8" ? armor_detector_share + "/model/yolo26_obb_int8.xml"
+      : use_openvino             ? armor_detector_share + "/model/yolo26_obb_fp32.xml"
+                                 : armor_detector_share + "/model/yolo26_obb.onnx";
     const std::string default_classes = armor_detector_share + "/model/yolo26_classes.txt";
     const std::string model_path = this->declare_parameter("dnn.model_path", default_model);
     std::string default_bin = model_path;
@@ -165,14 +163,14 @@ public:
     filter_config.min_quality = this->declare_parameter("filter.min_quality", 0.01);
     filter_config.reprojection_sigma_px =
       this->declare_parameter("filter.reprojection_sigma_px", 1.5);
-    filter_config.good_short_edge_px =
-      this->declare_parameter("filter.good_short_edge_px", 12.0);
-    filter_config.good_incidence_cos =
-      this->declare_parameter("filter.good_incidence_cos", 0.15);
+    filter_config.good_short_edge_px = this->declare_parameter("filter.good_short_edge_px", 12.0);
+    filter_config.good_incidence_cos = this->declare_parameter("filter.good_incidence_cos", 0.15);
     filter_config.ambiguous_rotation_rad =
       this->declare_parameter("filter.ambiguous_rotation_rad", 0.35);
     filter_config.ambiguity_quality_floor =
       this->declare_parameter("filter.ambiguity_quality_floor", 0.35);
+    filter_config.aspect_outlier_quality_scale =
+      this->declare_parameter("filter.aspect_outlier_quality_scale", 0.35);
     filter_config.continuity_window_seconds =
       this->declare_parameter("filter.continuity_window_seconds", 0.25);
     filter_config.reject_invalid_aspect =
@@ -197,13 +195,11 @@ public:
       "/camera_info", rclcpp::SensorDataQoS(),
       [this](sensor_msgs::msg::CameraInfo::ConstSharedPtr message) {
         const bool valid_camera_matrix = std::all_of(
-          message->k.begin(), message->k.end(), [](double value) {return std::isfinite(value);});
-        const bool valid_distortion = message->d.size() >= 5 &&
-        message->d.size() <= 14 &&
-        std::all_of(
-          message->d.begin(), message->d.end(), [](double value) {
-            return std::isfinite(value);
-          });
+          message->k.begin(), message->k.end(), [](double value) { return std::isfinite(value); });
+        const bool valid_distortion = message->d.size() >= 5 && message->d.size() <= 14 &&
+                                      std::all_of(
+                                        message->d.begin(), message->d.end(),
+                                        [](double value) { return std::isfinite(value); });
         if (!valid_camera_matrix || !valid_distortion) {
           RCLCPP_WARN_THROTTLE(
             this->get_logger(), *this->get_clock(), 1000, "Rejected invalid camera calibration");
@@ -238,9 +234,8 @@ private:
       return;
     }
     if (!rm_auto_aim::validRgb8ImageLayout(
-        message->encoding, message->width, message->height, message->step,
-        message->data.size()))
-    {
+          message->encoding, message->width, message->height, message->step,
+          message->data.size())) {
       RCLCPP_WARN_THROTTLE(
         this->get_logger(), *this->get_clock(), 1000,
         "Rejected invalid RGB8 image layout: %ux%u step=%u bytes=%zu", message->width,
@@ -308,10 +303,7 @@ private:
         debug_candidate.quality = static_cast<float>(filter_result.quality);
         debug_candidate.solution_count = static_cast<std::uint32_t>(filter_result.solution_count);
         debug_candidate.ambiguous = filter_result.ambiguous;
-        if (
-          !filter_result.rotation_vector.empty() &&
-          !filter_result.translation_vector.empty())
-        {
+        if (!filter_result.rotation_vector.empty() && !filter_result.translation_vector.empty()) {
           cv::Mat rotation_matrix;
           cv::Rodrigues(filter_result.rotation_vector, rotation_matrix);
           const auto quaternion = rotationToQuaternion(rotation_matrix);
@@ -350,8 +342,7 @@ private:
         armor.type = metadata.armor_type;
         armor.confidence = detection.score;
         armor.reprojection_error = static_cast<float>(filter_result.reprojection_error_px);
-        armor.projected_short_edge_px =
-          static_cast<float>(filter_result.projected_short_edge_px);
+        armor.projected_short_edge_px = static_cast<float>(filter_result.projected_short_edge_px);
         armor.pnp_position_std_m = static_cast<float>(filter_result.position_std_m);
         armor.pnp_yaw_std_rad = static_cast<float>(filter_result.yaw_std_rad);
         armor.pnp_ambiguity_rad = static_cast<float>(filter_result.ambiguity_rad);
@@ -365,8 +356,8 @@ private:
         armor.pose.orientation.z = quaternion[2];
         armor.pose.orientation.w = quaternion[3];
         armor.distance_to_image_center = static_cast<float>(cv::norm(
-            cv::Point2f(detection.center_x, detection.center_y) -
-            cv::Point2f(camera_matrix_.at<double>(0, 2), camera_matrix_.at<double>(1, 2))));
+          cv::Point2f(detection.center_x, detection.center_y) -
+          cv::Point2f(camera_matrix_.at<double>(0, 2), camera_matrix_.at<double>(1, 2))));
         armors.armors.push_back(armor);
       }
       armors_pub_->publish(armors);

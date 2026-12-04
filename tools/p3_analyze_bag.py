@@ -262,6 +262,8 @@ def main():
   z_values = []
   pitch_values = []
   command_pitch = []
+  valid_command_pitch = []
+  command_validity = []
   if gimbal and targets:
     for receive, msg in targets:
       if not msg.tracking or not math.isfinite(msg.position.z):
@@ -278,7 +280,21 @@ def main():
   trajectory_receives = [receive for receive, _ in trajectories]
   for receive, msg in trajectories:
     if len(msg.data) >= 7 and math.isfinite(msg.data[6]):
-      command_pitch.append(float(msg.data[6]))
+      valid = bool(msg.data[0] > 0.5)
+      pitch = float(msg.data[6])
+      command_pitch.append(pitch)
+      command_validity.append(valid)
+      if valid:
+        valid_command_pitch.append((receive, pitch))
+  valid_pitch_steps = [
+    abs(valid_command_pitch[index][1] - valid_command_pitch[index - 1][1])
+    for index in range(1, len(valid_command_pitch))
+    if valid_command_pitch[index][0] - valid_command_pitch[index - 1][0] <= 50_000_000
+  ]
+  validity_transitions = sum(
+    1 for index in range(1, len(command_validity))
+    if command_validity[index] != command_validity[index - 1]
+  )
   summary["static_pitch_check"] = {
     "paired_samples": len(z_values),
     "target_z_vs_gimbal_pitch_correlation": correlation(pitch_values, z_values),
@@ -288,6 +304,14 @@ def main():
     "target_z_p2p_m": (max(z_values) - min(z_values) if z_values else None),
     "command_pitch_p2p_rad": (
       max(command_pitch) - min(command_pitch) if command_pitch else None),
+    "valid_command_pitch_p2p_rad": (
+      max(pitch for _, pitch in valid_command_pitch) -
+      min(pitch for _, pitch in valid_command_pitch)
+      if valid_command_pitch else None),
+    "valid_command_pitch_max_step_rad": (
+      max(valid_pitch_steps) if valid_pitch_steps else None),
+    "invalid_command_frames": sum(1 for valid in command_validity if not valid),
+    "command_validity_transitions": validity_transitions,
     "gimbal_pitch_median_rad": median(pitch_values),
   }
 

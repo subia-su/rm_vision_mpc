@@ -21,8 +21,9 @@ int main()
   assert(gate.consecutive_frames() == 3 && gate.ready(240));
   assert(!gate.ready(341));
 
-  gate.observe(false, 360);
-  assert(gate.consecutive_frames() == 0 && !gate.ready(360));
+  gate.observe(false, 260);
+  assert(gate.consecutive_frames() == 0 && gate.ready(260));
+  assert(gate.ready(300) && !gate.ready(341));
   gate.observe(true, 380);
   gate.observe(true, 400);
   assert(!gate.ready(400));

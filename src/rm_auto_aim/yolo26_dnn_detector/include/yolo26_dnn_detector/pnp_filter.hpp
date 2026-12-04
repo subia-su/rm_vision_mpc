@@ -4,10 +4,9 @@
 #ifndef YOLO26_DNN_DETECTOR__PNP_FILTER_HPP_
 #define YOLO26_DNN_DETECTOR__PNP_FILTER_HPP_
 
-#include <opencv2/core.hpp>
-
 #include <cstddef>
 #include <limits>
+#include <opencv2/core.hpp>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,6 +28,7 @@ struct PnpFilterConfig
   double good_incidence_cos = 0.15;
   double ambiguous_rotation_rad = 0.35;
   double ambiguity_quality_floor = 0.35;
+  double aspect_outlier_quality_scale = 0.35;
   double continuity_window_seconds = 0.25;
   bool reject_invalid_aspect = false;
 };
@@ -58,11 +58,9 @@ public:
   explicit PnpFilter(const PnpFilterConfig & config);
 
   PnpFilterResult evaluate(
-    const std::string & key, double stamp_seconds,
-    double box_width, double box_height,
+    const std::string & key, double stamp_seconds, double box_width, double box_height,
     const cv::Mat & camera_matrix, const cv::Mat & distortion,
-    const std::vector<cv::Point3f> & object_points,
-    const std::vector<cv::Point2f> & image_points);
+    const std::vector<cv::Point3f> & object_points, const std::vector<cv::Point2f> & image_points);
 
   std::size_t rejectedCount() const { return rejected_count_; }
 

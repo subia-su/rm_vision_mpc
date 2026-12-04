@@ -1,9 +1,9 @@
 #ifndef RM_SERIAL_DRIVER__DETECTION_FRESHNESS_GATE_HPP_
 #define RM_SERIAL_DRIVER__DETECTION_FRESHNESS_GATE_HPP_
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cmath>
 #include <limits>
 
 namespace rm_serial_driver
@@ -16,9 +16,8 @@ struct DetectionFreshnessConfig
 
 inline bool detectionWithinImageRadius(double distance_px, double max_distance_px)
 {
-  return std::isfinite(distance_px) && distance_px >= 0.0 &&
-         std::isfinite(max_distance_px) && max_distance_px > 0.0 &&
-         distance_px <= max_distance_px;
+  return std::isfinite(distance_px) && distance_px >= 0.0 && std::isfinite(max_distance_px) &&
+         max_distance_px > 0.0 && distance_px <= max_distance_px;
 }
 
 inline bool detectionQualityAccepted(
@@ -37,37 +36,38 @@ inline bool detectionQualityAccepted(
 class DetectionFreshnessGate
 {
 public:
-  explicit DetectionFreshnessGate(const DetectionFreshnessConfig & config = {})
-  : config_(config) {}
+  explicit DetectionFreshnessGate(const DetectionFreshnessConfig & config = {}) : config_(config) {}
 
   void observe(bool matching_detection, std::uint64_t now_ns)
   {
     if (!matching_detection) {
       consecutive_frames_ = 0;
+      if (
+        seen_ && (now_ns < last_positive_ns_ || now_ns - last_positive_ns_ > config_.timeout_ns)) {
+        latched_ready_ = false;
+      }
       return;
     }
 
-    if (
-      seen_ &&
-      (now_ns < last_positive_ns_ ||
-      now_ns - last_positive_ns_ > config_.timeout_ns))
-    {
+    if (seen_ && (now_ns < last_positive_ns_ || now_ns - last_positive_ns_ > config_.timeout_ns)) {
       consecutive_frames_ = 0;
+      latched_ready_ = false;
     }
     if (consecutive_frames_ < config_.required_consecutive_frames) {
       ++consecutive_frames_;
     }
+    latched_ready_ = latched_ready_ || consecutive_frames_ >= config_.required_consecutive_frames;
     last_positive_ns_ = now_ns;
     seen_ = true;
   }
 
   bool ready(std::uint64_t now_ns) const
   {
-    return seen_ && consecutive_frames_ >= config_.required_consecutive_frames &&
-           now_ns >= last_positive_ns_ && now_ns - last_positive_ns_ <= config_.timeout_ns;
+    return seen_ && latched_ready_ && now_ns >= last_positive_ns_ &&
+           now_ns - last_positive_ns_ <= config_.timeout_ns;
   }
 
-  std::size_t consecutive_frames() const {return consecutive_frames_;}
+  std::size_t consecutive_frames() const { return consecutive_frames_; }
 
   std::uint64_t age_ns(std::uint64_t now_ns) const
   {
@@ -80,6 +80,7 @@ public:
   void reset()
   {
     seen_ = false;
+    latched_ready_ = false;
     last_positive_ns_ = 0;
     consecutive_frames_ = 0;
   }
@@ -87,6 +88,7 @@ public:
 private:
   DetectionFreshnessConfig config_;
   bool seen_ = false;
+  bool latched_ready_ = false;
   std::uint64_t last_positive_ns_ = 0;
   std::size_t consecutive_frames_ = 0;
 };

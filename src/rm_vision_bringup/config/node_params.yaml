@@ -37,7 +37,7 @@
     aim.target_timeout_ms: 50.0
     aim.detection_freshness_timeout_ms: 60.0
     aim.detection_max_image_radius_px: 240.0
-    aim.detection_min_pnp_quality: 0.01
+    aim.detection_min_pnp_quality: 0.10
     aim.reacquire_required_frames: 3
     aim.target_yaw_reversal_window_ms: 500.0
     aim.target_yaw_unstable_hold_ms: 300.0
@@ -84,9 +84,10 @@
     filter.good_incidence_cos: 0.15
     filter.ambiguous_rotation_rad: 0.35
     filter.ambiguity_quality_floor: 0.35
+    filter.aspect_outlier_quality_scale: 0.35
     filter.continuity_window_seconds: 0.25
-    # OBB aspect can change substantially under perspective. Keep it as a
-    # diagnostic by default and rely on depth, reprojection and temporal gates.
+    # OBB aspect can change substantially under perspective. Keep the pose
+    # available for diagnostics but heavily down-weight near-square outliers.
     filter.reject_invalid_aspect: false
 
     detect_color: 0
@@ -115,14 +116,17 @@
       confidence_r_max_scale: 4.0
 
     tracker:
-      max_match_distance: 1.0
-      max_match_yaw_diff: 2.0
-      pending_confirmations: 2
+      max_match_distance: 0.5
+      max_match_yaw_diff: 0.8
+      # A target jump reinitializes the EKF, so require a longer, high-quality
+      # sequence than an ordinary measurement update.
+      pending_confirmations: 4
       pending_max_age_seconds: 0.25
-      min_pnp_quality: 0.01
+      min_pnp_quality: 0.15
+      jump_min_pnp_quality: 0.45
       pnp_position_std_reference_m: 0.10
       pnp_yaw_std_reference_rad: 0.10
-      max_z_innovation_m: 0.25
+      max_z_innovation_m: 0.12
 
       tracking_thres: 5
       lost_time_thres: 1.0

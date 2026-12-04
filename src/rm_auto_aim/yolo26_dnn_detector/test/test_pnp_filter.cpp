@@ -3,10 +3,9 @@
 
 #include <gtest/gtest.h>
 
-#include <opencv2/calib3d.hpp>
-
 #include <cmath>
 #include <limits>
+#include <opencv2/calib3d.hpp>
 #include <vector>
 
 #include "yolo26_dnn_detector/pnp_filter.hpp"
@@ -25,10 +24,7 @@ std::vector<cv::Point3f> objectPoints()
 
 cv::Mat cameraMatrix()
 {
-  return (cv::Mat_<double>(3, 3) <<
-    500.0, 0.0, 320.0,
-    0.0, 500.0, 320.0,
-    0.0, 0.0, 1.0);
+  return (cv::Mat_<double>(3, 3) << 500.0, 0.0, 320.0, 0.0, 500.0, 320.0, 0.0, 0.0, 1.0);
 }
 
 cv::Mat faceOnRotation()
@@ -40,8 +36,7 @@ cv::Mat faceOnRotation()
 }
 
 std::vector<cv::Point2f> project(
-  const std::vector<cv::Point3f> & object_points,
-  const cv::Mat & rvec, const cv::Mat & tvec)
+  const std::vector<cv::Point3f> & object_points, const cv::Mat & rvec, const cv::Mat & tvec)
 {
   std::vector<cv::Point2f> points;
   cv::projectPoints(object_points, rvec, tvec, cameraMatrix(), cv::Mat(), points);
@@ -58,8 +53,7 @@ TEST(PnpFilter, AcceptsValidProjectionAndReportsQuality)
   const auto image_points = project(objects, rvec, tvec);
 
   const auto result = filter.evaluate(
-    "red_infantry_1", 10.0, 70.0, 28.0,
-    cameraMatrix(), cv::Mat(), objects, image_points);
+    "red_infantry_1", 10.0, 70.0, 28.0, cameraMatrix(), cv::Mat(), objects, image_points);
 
   EXPECT_TRUE(result.accepted);
   EXPECT_GE(result.solution_count, 1U);
@@ -78,19 +72,17 @@ TEST(PnpFilter, AspectOutlierIsSoftByDefaultAndCanBeStrict)
   const auto image_points = project(objects, rvec, tvec);
 
   const auto aspect = filter.evaluate(
-    "red_infantry_1", 10.0, 20.0, 18.0,
-    cameraMatrix(), cv::Mat(), objects, image_points);
+    "red_infantry_1", 10.0, 20.0, 18.0, cameraMatrix(), cv::Mat(), objects, image_points);
   EXPECT_TRUE(aspect.accepted);
   EXPECT_TRUE(aspect.aspect_outlier);
   EXPECT_NEAR(aspect.box_aspect, 20.0 / 18.0, 1e-6);
-  EXPECT_LT(aspect.quality, 0.7);
+  EXPECT_LT(aspect.quality, 0.45);
 
   rm_auto_aim::PnpFilterConfig strict_config;
   strict_config.reject_invalid_aspect = true;
   rm_auto_aim::PnpFilter strict_filter(strict_config);
   const auto strict_aspect = strict_filter.evaluate(
-    "red_infantry_1", 10.0, 20.0, 18.0,
-    cameraMatrix(), cv::Mat(), objects, image_points);
+    "red_infantry_1", 10.0, 20.0, 18.0, cameraMatrix(), cv::Mat(), objects, image_points);
   EXPECT_FALSE(strict_aspect.accepted);
   EXPECT_EQ(strict_aspect.reason, "box_aspect");
 
@@ -98,8 +90,7 @@ TEST(PnpFilter, AspectOutlierIsSoftByDefaultAndCanBeStrict)
   quality_config.min_quality = 0.95;
   rm_auto_aim::PnpFilter quality_filter(quality_config);
   const auto low_quality = quality_filter.evaluate(
-    "low_quality", 10.0, 20.0, 18.0,
-    cameraMatrix(), cv::Mat(), objects, image_points);
+    "low_quality", 10.0, 20.0, 18.0, cameraMatrix(), cv::Mat(), objects, image_points);
   EXPECT_FALSE(low_quality.accepted);
   EXPECT_EQ(low_quality.reason, "low_pnp_quality");
 }
@@ -114,10 +105,10 @@ TEST(PnpFilter, ComputesGeometryAwareDepthUncertainty)
   const auto near_points = project(objects, rvec, near_tvec);
   const auto far_points = project(objects, rvec, far_tvec);
 
-  const auto near_result = filter.evaluate(
-    "near", 10.0, 70.0, 28.0, cameraMatrix(), cv::Mat(), objects, near_points);
-  const auto far_result = filter.evaluate(
-    "far", 10.0, 30.0, 12.0, cameraMatrix(), cv::Mat(), objects, far_points);
+  const auto near_result =
+    filter.evaluate("near", 10.0, 70.0, 28.0, cameraMatrix(), cv::Mat(), objects, near_points);
+  const auto far_result =
+    filter.evaluate("far", 10.0, 30.0, 12.0, cameraMatrix(), cv::Mat(), objects, far_points);
 
   ASSERT_TRUE(near_result.accepted);
   ASSERT_TRUE(far_result.accepted);
@@ -129,13 +120,12 @@ TEST(PnpFilter, KeepsLowResidualCandidateWithIppeAmbiguity)
 {
   rm_auto_aim::PnpFilter filter(rm_auto_aim::PnpFilterConfig{});
   const auto objects = objectPoints();
-  const cv::Mat camera_matrix = (cv::Mat_<double>(3, 3) <<
-    1833.299902563523, 0.0, 315.100225225396,
-    0.0, 1814.611767549202, 298.5076175310649,
-    0.0, 0.0, 1.0);
-  const cv::Mat distortion = (cv::Mat_<double>(1, 5) <<
-    -0.1524728656535082, 1.630563174783155, -0.009770385868769093,
-    -0.0122793618865378, -11.26817273345944);
+  const cv::Mat camera_matrix =
+    (cv::Mat_<double>(3, 3) << 1833.299902563523, 0.0, 315.100225225396, 0.0, 1814.611767549202,
+     298.5076175310649, 0.0, 0.0, 1.0);
+  const cv::Mat distortion =
+    (cv::Mat_<double>(1, 5) << -0.1524728656535082, 1.630563174783155, -0.009770385868769093,
+     -0.0122793618865378, -11.26817273345944);
   const cv::Mat rvec = faceOnRotation();
   const cv::Mat tvec = (cv::Mat_<double>(3, 1) << 0.15, 0.08, 4.0);
   std::vector<cv::Point2f> image_points;
@@ -151,8 +141,7 @@ TEST(PnpFilter, KeepsLowResidualCandidateWithIppeAmbiguity)
   }
 
   const auto result = filter.evaluate(
-    "ambiguous", 10.0, 70.0, 28.0,
-    camera_matrix, distortion, objects, image_points);
+    "ambiguous", 10.0, 70.0, 28.0, camera_matrix, distortion, objects, image_points);
 
   EXPECT_TRUE(result.accepted);
   EXPECT_TRUE(result.ambiguous);
@@ -170,8 +159,8 @@ TEST(PnpFilter, RejectsNonfiniteAndTooSmallObservations)
   cv::Mat tvec = (cv::Mat_<double>(3, 1) << 0.0, 0.0, 2.0);
   auto image_points = project(objects, rvec, tvec);
 
-  const auto tiny = filter.evaluate(
-    "tiny", 10.0, 1.5, 1.0, cameraMatrix(), cv::Mat(), objects, image_points);
+  const auto tiny =
+    filter.evaluate("tiny", 10.0, 1.5, 1.0, cameraMatrix(), cv::Mat(), objects, image_points);
   EXPECT_FALSE(tiny.accepted);
   EXPECT_EQ(tiny.reason, "box_too_small");
 

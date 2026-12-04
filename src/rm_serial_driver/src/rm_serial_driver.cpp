@@ -83,7 +83,7 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   detection_max_image_radius_px_ =
     declare_parameter("aim.detection_max_image_radius_px", 240.0, startup_only);
   detection_min_pnp_quality_ =
-    declare_parameter("aim.detection_min_pnp_quality", 0.01, startup_only);
+    declare_parameter("aim.detection_min_pnp_quality", 0.10, startup_only);
   detection_required_frames_ = static_cast<std::size_t>(
     declare_parameter<int>("aim.reacquire_required_frames", 3, startup_only));
   target_yaw_reversal_window_ms_ =
@@ -113,18 +113,16 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     detection_timeout_ms_ <= 0.0 || detection_timeout_ms_ > 200.0 ||
     !std::isfinite(detection_max_image_radius_px_) || detection_max_image_radius_px_ <= 0.0 ||
     !std::isfinite(detection_min_pnp_quality_) || detection_min_pnp_quality_ < 0.0 ||
-    detection_min_pnp_quality_ > 1.0 ||
-    detection_required_frames_ == 0 || detection_required_frames_ > 20 ||
-    !std::isfinite(target_yaw_reversal_window_ms_) || target_yaw_reversal_window_ms_ <= 0.0 ||
-    target_yaw_reversal_window_ms_ > 2000.0 ||
+    detection_min_pnp_quality_ > 1.0 || detection_required_frames_ == 0 ||
+    detection_required_frames_ > 20 || !std::isfinite(target_yaw_reversal_window_ms_) ||
+    target_yaw_reversal_window_ms_ <= 0.0 || target_yaw_reversal_window_ms_ > 2000.0 ||
     !std::isfinite(target_yaw_unstable_hold_ms_) || target_yaw_unstable_hold_ms_ < 0.0 ||
     target_yaw_unstable_hold_ms_ > 2000.0 || target_yaw_max_reversals_ < 1 ||
     target_yaw_max_reversals_ > 20) {
     throw std::invalid_argument("invalid ballistic, planning, or A6 freshness parameters");
   }
   DetectionFreshnessConfig detection_config;
-  detection_config.timeout_ns =
-    static_cast<std::uint64_t>(detection_timeout_ms_ * 1'000'000.0);
+  detection_config.timeout_ns = static_cast<std::uint64_t>(detection_timeout_ms_ * 1'000'000.0);
   detection_config.required_consecutive_frames = detection_required_frames_;
   detection_gate_ = std::make_unique<DetectionFreshnessGate>(detection_config);
   TargetYawRateGuardConfig yaw_guard_config;
@@ -144,16 +142,12 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     get_logger(), "Aim reference mode: %s (MPC settings apply at startup)",
     reference_mode_ == AimReferenceMode::LineOfSight ? "line_of_sight" : "ballistic");
   RCLCPP_INFO(
-    get_logger(),
-    "Detection gate: timeout %.1f ms, radius %.1f px, reacquire %zu frames",
+    get_logger(), "Detection gate: timeout %.1f ms, radius %.1f px, reacquire %zu frames",
     detection_timeout_ms_, detection_max_image_radius_px_, detection_required_frames_);
+  RCLCPP_INFO(get_logger(), "Detection gate minimum PnP quality: %.2f", detection_min_pnp_quality_);
   RCLCPP_INFO(
-    get_logger(), "Detection gate minimum PnP quality: %.2f", detection_min_pnp_quality_);
-  RCLCPP_INFO(
-    get_logger(),
-    "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms",
-    target_yaw_max_reversals_, target_yaw_reversal_window_ms_,
-    target_yaw_unstable_hold_ms_);
+    get_logger(), "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms",
+    target_yaw_max_reversals_, target_yaw_reversal_window_ms_, target_yaw_unstable_hold_ms_);
 
   // TF broadcaster
   timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
@@ -272,8 +266,7 @@ void RMSerialDriver::receiveData()
             feedback_observation_.yaw_rate, feedback_observation_.pitch_rate);
           std_msgs::msg::Float64MultiArray rates;
           rates.data = {
-            yaw_rate, pitch_rate, roll_rate,
-            static_cast<double>(extended.sequence),
+            yaw_rate, pitch_rate, roll_rate, static_cast<double>(extended.sequence),
             static_cast<double>(extended.mcu_time_ms)};
           gimbal_rate_debug_pub_->publish(rates);
         }
@@ -338,12 +331,12 @@ void RMSerialDriver::receiveData()
 void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr msg)
 {
   if (msg->tracking) {
-    const auto now_ns = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch())
-        .count());
-    const auto guarded = target_yaw_guard_->update(
-      msg->id, msg->armors_num, msg->yaw, msg->v_yaw, now_ns);
+    const auto now_ns =
+      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count());
+    const auto guarded =
+      target_yaw_guard_->update(msg->id, msg->armors_num, msg->yaw, msg->v_yaw, now_ns);
     msg->yaw = guarded.yaw;
     msg->v_yaw = guarded.v_yaw;
   } else {
@@ -355,11 +348,8 @@ void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr m
     const bool was_tracking = latest_target_ && latest_target_->tracking;
     const std::string previous_id = latest_target_ ? latest_target_->id : std::string{};
     const int previous_armors = latest_target_ ? latest_target_->armors_num : 0;
-    reset_detection_gate =
-      msg->tracking && (!was_tracking || previous_id != msg->id);
-    if (
-      !msg->tracking || previous_id != msg->id || previous_armors != msg->armors_num)
-    {
+    reset_detection_gate = msg->tracking && (!was_tracking || previous_id != msg->id);
+    if (!msg->tracking || previous_id != msg->id || previous_armors != msg->armors_num) {
       locked_armor_ = -1;
     }
     latest_target_ = std::move(msg);
@@ -377,26 +367,24 @@ void RMSerialDriver::receiveDetections(auto_aim_interfaces::msg::Armors::SharedP
     std::lock_guard<std::mutex> lock(target_mutex_);
     if (
       latest_target_ && latest_target_->tracking && latest_target_->measurement_accepted &&
-      latest_target_->pnp_quality >= detection_min_pnp_quality_ && !latest_target_->id.empty())
-    {
+      latest_target_->pnp_quality >= detection_min_pnp_quality_ && !latest_target_->id.empty()) {
       for (const auto & armor : msg->armors) {
         if (
           armor.number == latest_target_->id &&
           detectionQualityAccepted(
             armor.pnp_quality, armor.reprojection_error, detection_min_pnp_quality_) &&
           detectionWithinImageRadius(
-            armor.distance_to_image_center, detection_max_image_radius_px_))
-        {
+            armor.distance_to_image_center, detection_max_image_radius_px_)) {
           matching_detection = true;
           break;
         }
       }
     }
   }
-  const auto now_ns = static_cast<std::uint64_t>(
-    std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::steady_clock::now().time_since_epoch())
-      .count());
+  const auto now_ns =
+    static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count());
   std::lock_guard<std::mutex> lock(detection_mutex_);
   detection_gate_->observe(matching_detection, now_ns);
 }
@@ -480,10 +468,10 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
     const double message_age = (this->now() - msg->header.stamp).seconds();
     try {
       if (msg->tracking && (msg->armors_num == 2 || msg->armors_num == 3 || msg->armors_num == 4)) {
-        const auto detection_now_ns = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch())
-            .count());
+        const auto detection_now_ns =
+          static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now().time_since_epoch())
+                                       .count());
         bool detection_ready = false;
         std::size_t detection_frames = 0;
         std::uint64_t detection_age_ns = 0;
@@ -494,14 +482,11 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
           detection_age_ns = detection_gate_->age_ns(detection_now_ns);
         }
         if (!detection_ready) {
+          if (detection_age_ns > static_cast<std::uint64_t>(detection_timeout_ms_ * 1'000'000.0)) {
+            throw std::domain_error("detection_stale");
+          }
           if (detection_frames < detection_required_frames_) {
             throw std::domain_error("detection_reacquiring");
-          }
-          if (
-            detection_age_ns >
-            static_cast<std::uint64_t>(detection_timeout_ms_ * 1'000'000.0))
-          {
-            throw std::domain_error("detection_stale");
           }
           throw std::domain_error("detection_reacquiring");
         }
@@ -510,8 +495,7 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
           throw std::domain_error(age_error);
         }
         ReferenceTrace trace;
-        auto reference = build_reference_window(
-          frame.target, message_age, frame.config, &trace);
+        auto reference = build_reference_window(frame.target, message_age, frame.config, &trace);
         if (!trace.armor_indices.empty()) {
           locked_armor_ = trace.armor_indices.front();
         }

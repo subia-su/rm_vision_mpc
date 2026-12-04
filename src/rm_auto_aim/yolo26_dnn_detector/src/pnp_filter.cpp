@@ -3,12 +3,11 @@
 
 #include "yolo26_dnn_detector/pnp_filter.hpp"
 
-#include <opencv2/calib3d.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <opencv2/calib3d.hpp>
 #include <stdexcept>
 
 namespace rm_auto_aim
@@ -36,8 +35,7 @@ bool finiteMatrix(const cv::Mat & matrix)
 }
 
 double maximumReprojectionError(
-  const std::vector<cv::Point3f> & object_points,
-  const std::vector<cv::Point2f> & image_points,
+  const std::vector<cv::Point3f> & object_points, const std::vector<cv::Point2f> & image_points,
   const cv::Mat & rotation_vector, const cv::Mat & translation_vector,
   const cv::Mat & camera_matrix, const cv::Mat & distortion)
 {
@@ -79,49 +77,43 @@ double projectedShortEdge(const std::vector<cv::Point2f> & points)
   }
   return std::isfinite(short_edge) ? short_edge : 0.0;
 }
-}
+}  // namespace
 
-PnpFilter::PnpFilter(const PnpFilterConfig & config)
-: config_(config)
+PnpFilter::PnpFilter(const PnpFilterConfig & config) : config_(config)
 {
   if (
     !std::isfinite(config_.min_box_aspect) || !std::isfinite(config_.max_box_aspect) ||
-    !std::isfinite(config_.max_reprojection_error_px) ||
-    !std::isfinite(config_.min_depth_m) || !std::isfinite(config_.max_depth_m) ||
-    !std::isfinite(config_.min_projected_short_edge_px) ||
+    !std::isfinite(config_.max_reprojection_error_px) || !std::isfinite(config_.min_depth_m) ||
+    !std::isfinite(config_.max_depth_m) || !std::isfinite(config_.min_projected_short_edge_px) ||
     !std::isfinite(config_.min_quality) || !std::isfinite(config_.reprojection_sigma_px) ||
-    !std::isfinite(config_.good_short_edge_px) ||
-    !std::isfinite(config_.good_incidence_cos) ||
+    !std::isfinite(config_.good_short_edge_px) || !std::isfinite(config_.good_incidence_cos) ||
     !std::isfinite(config_.ambiguous_rotation_rad) ||
     !std::isfinite(config_.ambiguity_quality_floor) ||
-    !std::isfinite(config_.continuity_window_seconds) ||
-    config_.min_box_aspect <= 0.0 || config_.max_box_aspect <= config_.min_box_aspect ||
-    config_.max_reprojection_error_px <= 0.0 || config_.min_depth_m <= 0.0 ||
-    config_.max_depth_m <= config_.min_depth_m ||
+    !std::isfinite(config_.aspect_outlier_quality_scale) ||
+    !std::isfinite(config_.continuity_window_seconds) || config_.min_box_aspect <= 0.0 ||
+    config_.max_box_aspect <= config_.min_box_aspect || config_.max_reprojection_error_px <= 0.0 ||
+    config_.min_depth_m <= 0.0 || config_.max_depth_m <= config_.min_depth_m ||
     config_.min_projected_short_edge_px <= 0.0 || config_.min_quality <= 0.0 ||
     config_.min_quality > 1.0 || config_.reprojection_sigma_px <= 0.0 ||
     config_.good_short_edge_px <= 0.0 || config_.good_incidence_cos <= 0.0 ||
     config_.good_incidence_cos > 1.0 || config_.ambiguous_rotation_rad <= 0.0 ||
     config_.ambiguity_quality_floor <= 0.0 || config_.ambiguity_quality_floor > 1.0 ||
-    config_.continuity_window_seconds < 0.0)
-  {
+    config_.aspect_outlier_quality_scale <= 0.0 || config_.aspect_outlier_quality_scale > 1.0 ||
+    config_.continuity_window_seconds < 0.0) {
     throw std::invalid_argument("Invalid PnP filter geometry thresholds");
   }
 }
 
 PnpFilterResult PnpFilter::evaluate(
-  const std::string & key, double stamp_seconds,
-  double box_width, double box_height,
+  const std::string & key, double stamp_seconds, double box_width, double box_height,
   const cv::Mat & camera_matrix, const cv::Mat & distortion,
-  const std::vector<cv::Point3f> & object_points,
-  const std::vector<cv::Point2f> & image_points)
+  const std::vector<cv::Point3f> & object_points, const std::vector<cv::Point2f> & image_points)
 {
   PnpFilterResult result;
   if (
     key.empty() || !std::isfinite(stamp_seconds) || object_points.size() != image_points.size() ||
     object_points.size() < 4 || camera_matrix.rows != 3 || camera_matrix.cols != 3 ||
-    !finiteMatrix(camera_matrix))
-  {
+    !finiteMatrix(camera_matrix)) {
     result.reason = "invalid_input";
     ++rejected_count_;
     return result;
@@ -131,8 +123,7 @@ PnpFilterResult PnpFilter::evaluate(
   const double long_edge = std::max(box_width, box_height);
   if (
     !std::isfinite(short_edge) || !std::isfinite(long_edge) ||
-    short_edge <= config_.min_projected_short_edge_px)
-  {
+    short_edge <= config_.min_projected_short_edge_px) {
     result.reason = "box_too_small";
     ++rejected_count_;
     return result;
@@ -159,8 +150,8 @@ PnpFilterResult PnpFilter::evaluate(
   int solution_count = 0;
   try {
     solution_count = cv::solvePnPGeneric(
-      object_points, image_points, camera_matrix, distortion, rotation_vectors,
-      translation_vectors, false, cv::SOLVEPNP_IPPE);
+      object_points, image_points, camera_matrix, distortion, rotation_vectors, translation_vectors,
+      false, cv::SOLVEPNP_IPPE);
   } catch (const cv::Exception &) {
     result.reason = "solve_error";
     ++rejected_count_;
@@ -169,8 +160,7 @@ PnpFilterResult PnpFilter::evaluate(
   result.solution_count = static_cast<std::size_t>(std::max(solution_count, 0));
   if (
     solution_count <= 0 || rotation_vectors.size() != translation_vectors.size() ||
-    rotation_vectors.size() != static_cast<std::size_t>(solution_count))
-  {
+    rotation_vectors.size() != static_cast<std::size_t>(solution_count)) {
     result.reason = "solve_failed";
     ++rejected_count_;
     return result;
@@ -200,8 +190,7 @@ PnpFilterResult PnpFilter::evaluate(
     solution.translation_vector = translation_vectors[index];
     if (
       !finiteMatrix(solution.rotation_vector) || !finiteMatrix(solution.translation_vector) ||
-      solution.translation_vector.total() != 3)
-    {
+      solution.translation_vector.total() != 3) {
       continue;
     }
 
@@ -231,8 +220,8 @@ PnpFilterResult PnpFilter::evaluate(
     solution.selection_score = solution.reprojection_error;
     if (has_continuity) {
       const cv::Point3d current_position(
-        solution.translation_vector.at<double>(0),
-        solution.translation_vector.at<double>(1), depth);
+        solution.translation_vector.at<double>(0), solution.translation_vector.at<double>(1),
+        depth);
       const cv::Point3d position_delta = current_position - previous->second.position;
       const double distance = std::sqrt(position_delta.dot(position_delta));
       const double angle = rotationAngle(solution.rotation, previous->second.rotation);
@@ -248,8 +237,7 @@ PnpFilterResult PnpFilter::evaluate(
   }
 
   const auto selected_iterator = std::min_element(
-    solutions.begin(), solutions.end(),
-    [](const Solution & left, const Solution & right) {
+    solutions.begin(), solutions.end(), [](const Solution & left, const Solution & right) {
       return left.selection_score < right.selection_score;
     });
   const std::size_t selected_index =
@@ -275,9 +263,8 @@ PnpFilterResult PnpFilter::evaluate(
   const double y = selected.translation_vector.at<double>(1);
   const double z = selected.translation_vector.at<double>(2);
   if (
-    !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
-    z < config_.min_depth_m || z > config_.max_depth_m)
-  {
+    !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || z < config_.min_depth_m ||
+    z > config_.max_depth_m) {
     result.reason = "invalid_depth";
     ++rejected_count_;
     return result;
@@ -296,38 +283,35 @@ PnpFilterResult PnpFilter::evaluate(
   result.incidence_cos = std::abs(normal.dot(ray));
 
   const double relative_depth_sigma =
-    std::max(result.reprojection_error_px, 0.5) /
-    std::max(result.projected_short_edge_px, 1.0);
+    std::max(result.reprojection_error_px, 0.5) / std::max(result.projected_short_edge_px, 1.0);
   const double incidence_penalty =
-    1.0 + std::min(4.0, std::max(0.0, config_.good_incidence_cos - result.incidence_cos) /
-      config_.good_incidence_cos);
+    1.0 + std::min(
+            4.0, std::max(0.0, config_.good_incidence_cos - result.incidence_cos) /
+                   config_.good_incidence_cos);
   const double ambiguity_penalty =
     1.0 + std::min(3.0, result.ambiguity_rad / config_.ambiguous_rotation_rad);
   const double aspect_penalty = result.aspect_outlier ? 1.5 : 1.0;
   result.position_std_m = clamped(
-    z * relative_depth_sigma * incidence_penalty * ambiguity_penalty * aspect_penalty,
-    0.01, 5.0);
+    z * relative_depth_sigma * incidence_penalty * ambiguity_penalty * aspect_penalty, 0.01, 5.0);
   result.yaw_std_rad = clamped(
     std::atan2(std::max(result.reprojection_error_px, 0.5), result.projected_short_edge_px) +
-    0.5 * result.ambiguity_rad + (result.aspect_outlier ? 0.05 : 0.0),
+      0.5 * result.ambiguity_rad + (result.aspect_outlier ? 0.05 : 0.0),
     0.02, 1.0);
 
-  const double reprojection_confidence = std::exp(
-    -0.5 * std::pow(
-      result.reprojection_error_px / config_.reprojection_sigma_px, 2.0));
-  const double size_confidence = clamped(
-    result.projected_short_edge_px / config_.good_short_edge_px, 0.0, 1.0);
-  const double incidence_confidence = clamped(
-    result.incidence_cos / config_.good_incidence_cos, 0.0, 1.0);
+  const double reprojection_confidence =
+    std::exp(-0.5 * std::pow(result.reprojection_error_px / config_.reprojection_sigma_px, 2.0));
+  const double size_confidence =
+    clamped(result.projected_short_edge_px / config_.good_short_edge_px, 0.0, 1.0);
+  const double incidence_confidence =
+    clamped(result.incidence_cos / config_.good_incidence_cos, 0.0, 1.0);
   const double ambiguity_confidence = std::max(
     config_.ambiguity_quality_floor,
-    std::exp(
-      -0.5 * std::pow(
-        result.ambiguity_rad / config_.ambiguous_rotation_rad, 2.0)));
-  const double aspect_confidence = result.aspect_outlier ? 0.6 : 1.0;
+    std::exp(-0.5 * std::pow(result.ambiguity_rad / config_.ambiguous_rotation_rad, 2.0)));
+  const double aspect_confidence =
+    result.aspect_outlier ? config_.aspect_outlier_quality_scale : 1.0;
   result.quality = clamped(
     reprojection_confidence * (0.25 + 0.75 * size_confidence) *
-    (0.30 + 0.70 * incidence_confidence) * ambiguity_confidence * aspect_confidence,
+      (0.30 + 0.70 * incidence_confidence) * ambiguity_confidence * aspect_confidence,
     0.0, 1.0);
 
   if (result.quality < config_.min_quality) {
@@ -336,8 +320,7 @@ PnpFilterResult PnpFilter::evaluate(
     return result;
   }
 
-  previous_[key] = PreviousState{
-    stamp_seconds, cv::Point3d(x, y, z), selected.rotation};
+  previous_[key] = PreviousState{stamp_seconds, cv::Point3d(x, y, z), selected.rotation};
   result.accepted = true;
   return result;
 }
