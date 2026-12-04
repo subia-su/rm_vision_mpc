@@ -44,6 +44,8 @@
     aim.target_yaw_max_reversals: 2
     aim.target_max_vertical_speed_mps: 0.35
     aim.target_height_hold_timeout_s: 1.0
+    aim.target_height_filter_time_constant_s: 0.30
+    aim.target_height_median_window: 5
     mpc.angle_weight: 30.0
     mpc.speed_weight: 0.8
     mpc.acceleration_weight: 0.04

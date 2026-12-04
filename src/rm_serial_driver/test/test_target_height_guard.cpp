@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <vector>
 
 #include "rm_serial_driver/target_height_guard.hpp"
 
@@ -27,6 +29,19 @@ int main()
 
   state = guard.update("4", 11.20, 0.50, 0.10, 0.20);
   assert(std::abs(state.z - 0.50) < 1e-12);
+
+  rm_serial_driver::TargetHeightGuard smooth_guard(config);
+  std::vector<double> smooth_z;
+  smooth_guard.update("3", 20.0, 0.40, 0.0, 0.0);
+  for (int index = 1; index < 80; ++index) {
+    const double raw_z = 0.40 + ((index % 2) ? 0.06 : -0.06);
+    state = smooth_guard.update("3", 20.0 + index * 0.02, raw_z, 0.0, 0.0);
+    if (index >= 40) {
+      smooth_z.push_back(state.z);
+    }
+  }
+  const auto bounds = std::minmax_element(smooth_z.begin(), smooth_z.end());
+  assert(*bounds.second - *bounds.first < 0.005);
 
   std::cout << "Target height guard: rate limit/id/gap PASS\n";
 }
