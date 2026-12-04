@@ -37,6 +37,7 @@
 #include "rm_serial_driver/mpc_planner.hpp"
 #include "rm_serial_driver/reference_state.hpp"
 #include "rm_serial_driver/target_height_guard.hpp"
+#include "rm_serial_driver/target_planar_guard.hpp"
 #include "rm_serial_driver/target_yaw_rate_guard.hpp"
 #include "rm_serial_driver/world_trajectory_contract.hpp"
 
@@ -101,6 +102,7 @@ private:
   std::unique_ptr<DetectionFreshnessGate> detection_gate_;
   std::unique_ptr<TargetYawRateGuard> target_yaw_guard_;
   std::unique_ptr<TargetHeightGuard> target_height_guard_;
+  std::unique_ptr<TargetPlanarGuard> target_planar_guard_;
   std::unique_ptr<AimReferenceGuard> aim_reference_guard_;
   double detection_timeout_ms_ = 60.0;
   double detection_max_image_radius_px_ = 240.0;

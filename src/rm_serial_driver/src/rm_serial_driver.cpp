@@ -104,6 +104,16 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.target_height_filter_time_constant_s", 0.12, startup_only);
   const int target_height_median_window =
     declare_parameter("aim.target_height_median_window", 7, startup_only);
+  const double target_planar_max_speed =
+    declare_parameter("aim.target_max_planar_speed_mps", 2.0, startup_only);
+  const double target_planar_hold_timeout =
+    declare_parameter("aim.target_planar_hold_timeout_s", 1.0, startup_only);
+  const double target_planar_filter_time_constant =
+    declare_parameter("aim.target_planar_filter_time_constant_s", 0.10, startup_only);
+  const double target_planar_deadband =
+    declare_parameter("aim.target_planar_deadband_m", 0.003, startup_only);
+  const int target_planar_median_window =
+    declare_parameter("aim.target_planar_median_window", 5, startup_only);
   const double aim_reference_yaw_filter_time_constant =
     declare_parameter("aim.reference_yaw_filter_time_constant_s", 0.06, startup_only);
   const double aim_reference_pitch_filter_time_constant =
@@ -149,6 +159,13 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     target_height_hold_timeout > 5.0 || !std::isfinite(target_height_filter_time_constant) ||
     target_height_filter_time_constant <= 0.0 || target_height_filter_time_constant > 1.0 ||
     target_height_median_window < 3 || target_height_median_window > 15 ||
+    !std::isfinite(target_planar_max_speed) || target_planar_max_speed <= 0.0 ||
+    target_planar_max_speed > 10.0 || !std::isfinite(target_planar_hold_timeout) ||
+    target_planar_hold_timeout <= 0.0 || target_planar_hold_timeout > 5.0 ||
+    !std::isfinite(target_planar_filter_time_constant) ||
+    target_planar_filter_time_constant <= 0.0 || target_planar_filter_time_constant > 1.0 ||
+    !std::isfinite(target_planar_deadband) || target_planar_deadband < 0.0 ||
+    target_planar_median_window < 3 || target_planar_median_window > 15 ||
     !std::isfinite(aim_reference_yaw_filter_time_constant) ||
     aim_reference_yaw_filter_time_constant <= 0.0 || aim_reference_yaw_filter_time_constant > 1.0 ||
     !std::isfinite(aim_reference_pitch_filter_time_constant) ||
@@ -178,6 +195,13 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   height_guard_config.filter_time_constant_s = target_height_filter_time_constant;
   height_guard_config.median_window = static_cast<std::size_t>(target_height_median_window);
   target_height_guard_ = std::make_unique<TargetHeightGuard>(height_guard_config);
+  TargetPlanarGuardConfig planar_guard_config;
+  planar_guard_config.max_speed_mps = target_planar_max_speed;
+  planar_guard_config.hold_timeout_s = target_planar_hold_timeout;
+  planar_guard_config.filter_time_constant_s = target_planar_filter_time_constant;
+  planar_guard_config.deadband_m = target_planar_deadband;
+  planar_guard_config.median_window = static_cast<std::size_t>(target_planar_median_window);
+  target_planar_guard_ = std::make_unique<TargetPlanarGuard>(planar_guard_config);
   AimReferenceGuardConfig reference_guard_config;
   reference_guard_config.yaw_time_constant_s = aim_reference_yaw_filter_time_constant;
   reference_guard_config.pitch_time_constant_s = aim_reference_pitch_filter_time_constant;
@@ -207,6 +231,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     get_logger(), "Target height guard: %.2f m/s, hold %.2f s, filter %.2f s, median %d",
     target_height_max_vertical_speed, target_height_hold_timeout,
     target_height_filter_time_constant, target_height_median_window);
+  RCLCPP_INFO(
+    get_logger(), "Target planar guard: %.2f m/s, filter %.2f s, deadband %.3f m, median %d",
+    target_planar_max_speed, target_planar_filter_time_constant, target_planar_deadband,
+    target_planar_median_window);
   RCLCPP_INFO(
     get_logger(), "Aim reference guard: yaw %.2f s/%.4f rad, pitch %.2f s/%.4f rad",
     aim_reference_yaw_filter_time_constant, aim_reference_yaw_deadband,
@@ -394,12 +422,18 @@ void RMSerialDriver::receiveData()
 void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr msg)
 {
   if (msg->tracking) {
+    const double stamp_seconds = rclcpp::Time(msg->header.stamp).seconds();
     const auto guarded_height = target_height_guard_->update(
-      msg->id, rclcpp::Time(msg->header.stamp).seconds(), msg->position.z, msg->dz,
-      msg->velocity.z);
+      msg->id, stamp_seconds, msg->position.z, msg->dz, msg->velocity.z);
     msg->position.z = guarded_height.z;
     msg->dz = guarded_height.dz;
     msg->velocity.z = guarded_height.vz;
+    const auto guarded_planar = target_planar_guard_->update(
+      msg->id, stamp_seconds, msg->position.x, msg->position.y, msg->velocity.x, msg->velocity.y);
+    msg->position.x = guarded_planar.x;
+    msg->position.y = guarded_planar.y;
+    msg->velocity.x = guarded_planar.vx;
+    msg->velocity.y = guarded_planar.vy;
 
     const auto now_ns =
       static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(

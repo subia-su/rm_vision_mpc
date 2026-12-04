@@ -96,6 +96,11 @@ if(BUILD_TESTING)
     target_height_guard_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_compile_options(target_height_guard_test PRIVATE -UNDEBUG)
   add_test(NAME target_height_guard_test COMMAND target_height_guard_test)
+  add_executable(target_planar_guard_test test/test_target_planar_guard.cpp)
+  target_include_directories(
+    target_planar_guard_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_options(target_planar_guard_test PRIVATE -UNDEBUG)
+  add_test(NAME target_planar_guard_test COMMAND target_planar_guard_test)
   add_executable(aim_reference_guard_test test/test_aim_reference_guard.cpp)
   target_include_directories(
     aim_reference_guard_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
