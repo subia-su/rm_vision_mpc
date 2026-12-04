@@ -40,6 +40,10 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
   const double max_z_innovation_m = this->declare_parameter("tracker.max_z_innovation_m", 0.12);
   const double jump_min_pnp_quality = this->declare_parameter("tracker.jump_min_pnp_quality", 0.45);
   const bool use_core_estimator = this->declare_parameter("tracker.use_core_estimator", true);
+  const double armor_switch_score_margin =
+    this->declare_parameter("tracker.armor_switch_score_margin", 0.25);
+  const int armor_switch_confirmations =
+    this->declare_parameter("tracker.armor_switch_confirmations", 2);
   if (
     pending_confirmations < 1 || pending_confirmations > 10 ||
     !std::isfinite(pending_max_age_seconds) || pending_max_age_seconds <= 0.0 ||
@@ -48,14 +52,18 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
     pnp_position_std_reference_m <= 0.0 || !std::isfinite(pnp_yaw_std_reference_rad) ||
     pnp_yaw_std_reference_rad <= 0.0 || !std::isfinite(max_z_innovation_m) ||
     max_z_innovation_m <= 0.0 || !std::isfinite(jump_min_pnp_quality) ||
-    jump_min_pnp_quality < 0.0 || jump_min_pnp_quality > 1.0) {
+    jump_min_pnp_quality < 0.0 || jump_min_pnp_quality > 1.0 ||
+    !std::isfinite(armor_switch_score_margin) || armor_switch_score_margin < 0.0 ||
+    armor_switch_score_margin > 1.0 || armor_switch_confirmations < 1 ||
+    armor_switch_confirmations > 10) {
     throw std::invalid_argument("Invalid PnP confirmation or measurement-noise parameters");
   }
   tracker_ = std::make_unique<Tracker>(
     max_match_distance, max_match_yaw_diff, confidence_reference, confidence_min_scale,
     confidence_max_scale, static_cast<std::size_t>(pending_confirmations), pending_max_age_seconds,
     min_pnp_quality, pnp_position_std_reference_m, pnp_yaw_std_reference_rad, max_z_innovation_m,
-    jump_min_pnp_quality, use_core_estimator);
+    jump_min_pnp_quality, use_core_estimator, armor_switch_score_margin,
+    static_cast<std::size_t>(armor_switch_confirmations));
   tracker_->tracking_thres = this->declare_parameter("tracker.tracking_thres", 5);
   lost_time_thres_ = this->declare_parameter("tracker.lost_time_thres", 0.3);
   RCLCPP_INFO(

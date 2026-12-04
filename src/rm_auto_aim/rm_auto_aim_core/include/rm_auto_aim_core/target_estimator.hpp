@@ -54,6 +54,8 @@ struct TargetEstimatorConfig
   double default_yaw_std_rad = 0.10;
   double max_vertical_speed_mps = 0.50;
   double rejected_velocity_decay = 0.25;
+  double armor_switch_score_margin = 0.25;
+  std::size_t armor_switch_confirmations = 2;
   double nis_threshold = 9.487729036781154;  // chi-square(4), 95%
   std::size_t health_window = 20;
   double max_rejection_rate = 0.50;
@@ -87,7 +89,7 @@ private:
   MeasurementVector measurement(const WorldArmor & armor) const;
   MeasurementMatrix measurementJacobian(std::size_t armor_index) const;
   MeasurementCovariance measurementCovariance(const WorldArmor & armor) const;
-  std::size_t matchArmor(const WorldArmor & armor) const;
+  std::size_t matchArmor(const WorldArmor & armor);
   void refreshHealth();
 
   TargetEstimatorConfig config_;
@@ -96,6 +98,8 @@ private:
   TrackingHealth health_;
   std::deque<bool> recent_measurements_;
   double stamp_seconds_ = 0.0;
+  std::size_t pending_armor_switch_ = 0;
+  std::size_t pending_armor_switch_count_ = 0;
 };
 
 }  // namespace rm_auto_aim_core

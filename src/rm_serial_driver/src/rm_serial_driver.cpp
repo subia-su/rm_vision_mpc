@@ -92,6 +92,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.target_yaw_unstable_hold_ms", 300.0, startup_only);
   target_yaw_max_reversals_ = static_cast<std::size_t>(
     declare_parameter<int>("aim.target_yaw_max_reversals", 2, startup_only));
+  const int target_holdover_ms =
+    declare_parameter<int>("aim.target_holdover_ms", 250, startup_only);
   const double target_stable_yaw_filter_time_constant =
     declare_parameter("aim.target_stable_yaw_filter_time_constant_s", 0.10, startup_only);
   const double target_stable_yaw_rate_threshold =
@@ -150,7 +152,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     target_yaw_reversal_window_ms_ <= 0.0 || target_yaw_reversal_window_ms_ > 2000.0 ||
     !std::isfinite(target_yaw_unstable_hold_ms_) || target_yaw_unstable_hold_ms_ < 0.0 ||
     target_yaw_unstable_hold_ms_ > 2000.0 || target_yaw_max_reversals_ < 1 ||
-    target_yaw_max_reversals_ > 20 || !std::isfinite(target_stable_yaw_filter_time_constant) ||
+    target_yaw_max_reversals_ > 20 || target_holdover_ms <= 0 || target_holdover_ms > 1000 ||
+    !std::isfinite(target_stable_yaw_filter_time_constant) ||
     target_stable_yaw_filter_time_constant <= 0.0 || target_stable_yaw_filter_time_constant > 1.0 ||
     !std::isfinite(target_stable_yaw_rate_threshold) || target_stable_yaw_rate_threshold <= 0.0 ||
     target_stable_yaw_rate_threshold > 5.0 || !std::isfinite(target_height_max_vertical_speed) ||
@@ -180,6 +183,9 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   detection_config.timeout_ns = static_cast<std::uint64_t>(detection_timeout_ms_ * 1'000'000.0);
   detection_config.required_consecutive_frames = detection_required_frames_;
   detection_gate_ = std::make_unique<DetectionFreshnessGate>(detection_config);
+  TargetHoldoverConfig holdover_config;
+  holdover_config.holdover_ns = static_cast<std::uint64_t>(target_holdover_ms) * 1'000'000ULL;
+  target_holdover_guard_ = std::make_unique<TargetHoldoverGuard>(holdover_config);
   TargetYawRateGuardConfig yaw_guard_config;
   yaw_guard_config.reversal_window_ns =
     static_cast<std::uint64_t>(target_yaw_reversal_window_ms_ * 1'000'000.0);
@@ -227,6 +233,7 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms, filter %.2f s below %.2f rad/s",
     target_yaw_max_reversals_, target_yaw_reversal_window_ms_, target_yaw_unstable_hold_ms_,
     target_stable_yaw_filter_time_constant, target_stable_yaw_rate_threshold);
+  RCLCPP_INFO(get_logger(), "Target holdover: %d ms", target_holdover_ms);
   RCLCPP_INFO(
     get_logger(), "Target height guard: %.2f m/s, hold %.2f s, filter %.2f s, median %d",
     target_height_max_vertical_speed, target_height_hold_timeout,
@@ -421,6 +428,22 @@ void RMSerialDriver::receiveData()
 
 void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr msg)
 {
+  const auto now_ns =
+    static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count());
+  const auto holdover =
+    target_holdover_guard_->update(msg->id, msg->armors_num, msg->tracking, now_ns);
+  if (!msg->tracking && holdover.hold_previous) {
+    return;
+  }
+  if (holdover.reset_continuity) {
+    target_yaw_guard_->reset();
+    target_height_guard_->reset();
+    target_planar_guard_->reset();
+    aim_reference_guard_->reset();
+  }
+
   if (msg->tracking) {
     const double stamp_seconds = rclcpp::Time(msg->header.stamp).seconds();
     const auto guarded_height = target_height_guard_->update(
@@ -435,17 +458,10 @@ void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr m
     msg->velocity.x = guarded_planar.vx;
     msg->velocity.y = guarded_planar.vy;
 
-    const auto now_ns =
-      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                   std::chrono::steady_clock::now().time_since_epoch())
-                                   .count());
     const auto guarded =
       target_yaw_guard_->update(msg->id, msg->armors_num, msg->yaw, msg->v_yaw, now_ns);
     msg->yaw = guarded.yaw;
     msg->v_yaw = guarded.v_yaw;
-  } else {
-    target_yaw_guard_->reset();
-    aim_reference_guard_->reset();
   }
   bool reset_detection_gate = false;
   {
@@ -454,7 +470,9 @@ void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr m
     const std::string previous_id = latest_target_ ? latest_target_->id : std::string{};
     const int previous_armors = latest_target_ ? latest_target_->armors_num : 0;
     reset_detection_gate = msg->tracking && (!was_tracking || previous_id != msg->id);
-    if (!msg->tracking || previous_id != msg->id || previous_armors != msg->armors_num) {
+    if (
+      !msg->tracking || previous_id != msg->id || previous_armors != msg->armors_num ||
+      holdover.reset_continuity) {
       locked_armor_ = -1;
     }
     latest_target_ = std::move(msg);

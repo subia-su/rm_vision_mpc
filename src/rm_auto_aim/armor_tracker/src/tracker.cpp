@@ -28,7 +28,7 @@ Tracker::Tracker(
   double confidence_min_scale, double confidence_max_scale, std::size_t pending_confirmations,
   double pending_max_age_seconds, double min_pnp_quality, double pnp_position_std_reference_m,
   double pnp_yaw_std_reference_rad, double max_z_innovation_m, double jump_min_pnp_quality,
-  bool use_core_estimator)
+  bool use_core_estimator, double armor_switch_score_margin, std::size_t armor_switch_confirmations)
 : tracker_state(LOST),
   tracked_id(std::string("")),
   measurement(Eigen::VectorXd::Zero(4)),
@@ -46,6 +46,8 @@ Tracker::Tracker(
   max_z_innovation_m_(max_z_innovation_m),
   jump_min_pnp_quality_(jump_min_pnp_quality),
   use_core_estimator_(use_core_estimator),
+  armor_switch_score_margin_(armor_switch_score_margin),
+  armor_switch_confirmations_(armor_switch_confirmations),
   last_yaw_(0.0)
 {
   if (
@@ -57,7 +59,9 @@ Tracker::Tracker(
     !std::isfinite(pnp_yaw_std_reference_rad_) || pnp_yaw_std_reference_rad_ <= 0.0 ||
     !std::isfinite(max_z_innovation_m_) || max_z_innovation_m_ <= 0.0 ||
     !std::isfinite(jump_min_pnp_quality_) || jump_min_pnp_quality_ < 0.0 ||
-    jump_min_pnp_quality_ > 1.0) {
+    jump_min_pnp_quality_ > 1.0 || !std::isfinite(armor_switch_score_margin_) ||
+    armor_switch_score_margin_ < 0.0 || armor_switch_score_margin_ > 1.0 ||
+    armor_switch_confirmations_ == 0 || armor_switch_confirmations_ > 10) {
     throw std::invalid_argument("Invalid tracker matching or PnP quality parameters");
   }
 }
@@ -327,6 +331,8 @@ void Tracker::initCoreEstimator(const Armor & armor, double stamp_seconds)
   config.initial_radius_m = 0.20;
   config.default_position_std_m = pnp_position_std_reference_m_;
   config.default_yaw_std_rad = pnp_yaw_std_reference_rad_;
+  config.armor_switch_score_margin = armor_switch_score_margin_;
+  config.armor_switch_confirmations = armor_switch_confirmations_;
   core_estimator_ = std::make_unique<rm_auto_aim_core::TargetEstimator>(config);
 
   rm_auto_aim_core::WorldArmor world;

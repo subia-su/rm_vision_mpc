@@ -64,7 +64,7 @@ TEST(TargetEstimator, TracksPlateHandoffsWithoutResettingCenter)
 
   constexpr double dt = 0.01;
   constexpr double yaw_rate = 1.5;
-  for (int frame = 1; frame <= 100; ++frame) {
+  for (int frame = 1; frame <= 101; ++frame) {
     const double time = frame * dt;
     const int plate = (frame / 20) % 4;
     estimator.predict(dt);
@@ -148,4 +148,37 @@ TEST(TargetEstimator, DampsVerticalVelocityAfterRejectedMeasurement)
   ASSERT_FALSE(estimator.health().measurement_accepted);
   EXPECT_LT(std::abs(estimator.state().velocity.z()), 0.5 * before_rejection);
   EXPECT_LT(std::abs(estimator.state().velocity.z()), 0.5);
+}
+
+TEST(TargetEstimator, HysteresisRejectsMarginalArmorSwitchAndConfirmsClearSwitch)
+{
+  TargetEstimator estimator(TargetEstimatorConfig{});
+  const Eigen::Vector3d center(3.0, 0.0, 0.42);
+  estimator.init(armorAt(0.0, 0, 4, center, 10.0), 10.0);
+
+  WorldArmor marginal;
+  marginal.id = "three";
+  marginal.position = Eigen::Vector3d(2.9, -0.1, 0.42);
+  marginal.yaw = 0.8;
+  marginal.stamp_seconds = 10.02;
+  marginal.position_std_m = 1.0;
+  marginal.yaw_std_rad = 1.0;
+  estimator.predict(0.02);
+  estimator.update(marginal);
+  ASSERT_TRUE(estimator.health().measurement_accepted);
+  EXPECT_EQ(estimator.health().armor_index, 0);
+
+  auto clear_switch = armorAt(0.0, 1, 4, center, 10.04);
+  clear_switch.position_std_m = 1.0;
+  clear_switch.yaw_std_rad = 1.0;
+  estimator.predict(0.02);
+  estimator.update(clear_switch);
+  EXPECT_EQ(estimator.health().armor_index, 0);
+
+  clear_switch = armorAt(0.0, 1, 4, center, 10.06);
+  clear_switch.position_std_m = 1.0;
+  clear_switch.yaw_std_rad = 1.0;
+  estimator.predict(0.02);
+  estimator.update(clear_switch);
+  EXPECT_EQ(estimator.health().armor_index, 1);
 }

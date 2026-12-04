@@ -24,7 +24,9 @@ TargetEstimator::TargetEstimator(TargetEstimatorConfig config) : config_(config)
     config_.max_radius_m <= config_.min_radius_m ||
     !std::isfinite(config_.max_vertical_speed_mps) || config_.max_vertical_speed_mps <= 0.0 ||
     !std::isfinite(config_.rejected_velocity_decay) || config_.rejected_velocity_decay < 0.0 ||
-    config_.rejected_velocity_decay >= 1.0) {
+    config_.rejected_velocity_decay >= 1.0 || !std::isfinite(config_.armor_switch_score_margin) ||
+    config_.armor_switch_score_margin < 0.0 || config_.armor_switch_score_margin > 1.0 ||
+    config_.armor_switch_confirmations == 0 || config_.armor_switch_confirmations > 10) {
     throw std::invalid_argument("invalid target estimator configuration");
   }
 }
@@ -57,6 +59,8 @@ void TargetEstimator::init(const WorldArmor & armor, double stamp_seconds)
   health_ = {};
   health_.initialized = true;
   recent_measurements_.clear();
+  pending_armor_switch_ = 0;
+  pending_armor_switch_count_ = 0;
 }
 
 void TargetEstimator::predict(double dt)
@@ -274,10 +278,11 @@ TargetEstimator::MeasurementCovariance TargetEstimator::measurementCovariance(
   return covariance;
 }
 
-std::size_t TargetEstimator::matchArmor(const WorldArmor & armor) const
+std::size_t TargetEstimator::matchArmor(const WorldArmor & armor)
 {
   std::size_t best_index = 0;
   double best_score = std::numeric_limits<double>::infinity();
+  double current_score = std::numeric_limits<double>::infinity();
   const double position_scale =
     std::max(0.10, std::max(armor.position_std_m, config_.default_position_std_m));
   const double yaw_scale = std::max(0.10, std::max(armor.yaw_std_rad, config_.default_yaw_std_rad));
@@ -286,12 +291,38 @@ std::size_t TargetEstimator::matchArmor(const WorldArmor & armor) const
       (armor.position - armorPosition(x_, index)).norm() / position_scale;
     const double yaw_error = std::abs(wrappedAngle(armor.yaw - armorYaw(x_, index))) / yaw_scale;
     const double score = position_error + yaw_error;
+    if (index == static_cast<std::size_t>(health_.armor_index)) {
+      current_score = score;
+    }
     if (score < best_score) {
       best_score = score;
       best_index = index;
     }
   }
-  return best_index;
+
+  const std::size_t current_index = static_cast<std::size_t>(health_.armor_index);
+  if (current_index >= config_.armors_num || best_index == current_index) {
+    pending_armor_switch_count_ = 0;
+    return best_index;
+  }
+  const double improvement = std::isfinite(current_score)
+                               ? (current_score - best_score) / std::max(current_score, 1.0e-9)
+                               : 1.0;
+  if (improvement < config_.armor_switch_score_margin) {
+    pending_armor_switch_count_ = 0;
+    return current_index;
+  }
+  if (pending_armor_switch_count_ > 0 && pending_armor_switch_ == best_index) {
+    ++pending_armor_switch_count_;
+  } else {
+    pending_armor_switch_ = best_index;
+    pending_armor_switch_count_ = 1;
+  }
+  if (pending_armor_switch_count_ >= config_.armor_switch_confirmations) {
+    pending_armor_switch_count_ = 0;
+    return best_index;
+  }
+  return current_index;
 }
 
 void TargetEstimator::refreshHealth()

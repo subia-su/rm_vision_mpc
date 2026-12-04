@@ -35,7 +35,8 @@ public:
     std::size_t pending_confirmations = 4, double pending_max_age_seconds = 0.25,
     double min_pnp_quality = 0.15, double pnp_position_std_reference_m = 0.10,
     double pnp_yaw_std_reference_rad = 0.10, double max_z_innovation_m = 0.12,
-    double jump_min_pnp_quality = 0.45, bool use_core_estimator = false);
+    double jump_min_pnp_quality = 0.45, bool use_core_estimator = false,
+    double armor_switch_score_margin = 0.25, std::size_t armor_switch_confirmations = 2);
 
   using Armors = auto_aim_interfaces::msg::Armors;
   using Armor = auto_aim_interfaces::msg::Armor;
@@ -115,6 +116,8 @@ private:
   double max_z_innovation_m_;
   double jump_min_pnp_quality_;
   bool use_core_estimator_;
+  double armor_switch_score_margin_;
+  std::size_t armor_switch_confirmations_;
   double core_stamp_seconds_ = 0.0;
   std::unique_ptr<rm_auto_aim_core::TargetEstimator> core_estimator_;
 
