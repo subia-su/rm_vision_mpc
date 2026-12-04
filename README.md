@@ -859,6 +859,18 @@ ros2 run tf2_ros tf2_echo odom camera_optical_frame
 640×640 内参完成时间同步和静态 PnP 验证。屏幕图片或装甲板尺寸不能
 代替生产内参标定。
 
+内参 GUI 不可操作时，可使用无界面引导采集：
+
+```bash
+python3 tools/p3_auto_intrinsics.py \
+  --size 8x11 --square 0.003 \
+  --output logs/p3_calibration/intrinsics_auto
+```
+
+采集器会自动检测角点、过滤重复姿态并提示还需补充的位置/倾角。静态
+标定默认使用 `10 FPS / 80ms` 曝光解决暗画面问题；该配置不用于46 FPS
+生产跟踪。
+
 单独记录一个场景：
 
 ```bash

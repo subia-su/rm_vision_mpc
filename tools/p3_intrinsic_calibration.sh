@@ -7,9 +7,12 @@ SIZE="9x7"
 SQUARE="0.040"
 OUTPUT_ROOT=""
 CAMERA_PID=""
+FRAME_RATE="10.0"
+EXPOSURE_TIME_US="80000"
 
 usage() {
   echo "usage: $0 [--size 9x7] [--square 0.040] [--output-root DIR]"
+  echo "       [--frame-rate HZ] [--exposure-time-us MICROSECONDS]"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -17,6 +20,8 @@ while [[ $# -gt 0 ]]; do
     --size) SIZE="${2:?missing size}"; shift 2 ;;
     --square) SQUARE="${2:?missing square size}"; shift 2 ;;
     --output-root) OUTPUT_ROOT="${2:?missing output root}"; shift 2 ;;
+    --frame-rate) FRAME_RATE="${2:?missing frame rate}"; shift 2 ;;
+    --exposure-time-us) EXPOSURE_TIME_US="${2:?missing exposure time}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -79,6 +84,10 @@ if ! ros2 topic list 2>/dev/null | grep -qx "/image_raw"; then
   echo "/image_raw did not become available" >&2
   exit 1
 fi
+
+echo "Calibration brightness: frame_rate=${FRAME_RATE}Hz exposure=${EXPOSURE_TIME_US}us"
+ros2 param set /hik_camera frame_rate "$FRAME_RATE" >/dev/null
+ros2 param set /hik_camera exposure_time "$EXPOSURE_TIME_US" >/dev/null
 
 echo "Board: ${SIZE} interior corners, square=${SQUARE}m"
 echo "Collect at least 40 varied views, then click CALIBRATE, SAVE and close the window."
