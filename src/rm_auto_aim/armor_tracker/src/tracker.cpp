@@ -451,14 +451,20 @@ bool Tracker::updateCoreEstimator(const Armors::SharedPtr & armors_msg)
   if (tracker_state == DETECTING) {
     if (matched) {
       ++detect_count_;
+      lost_count_ = 0;
       if (detect_count_ > tracking_thres) {
         detect_count_ = 0;
         tracker_state = TRACKING;
       }
     } else {
-      detect_count_ = 0;
-      tracker_state = LOST;
-      core_estimator_.reset();
+      detect_count_ = std::max(0, detect_count_ - 1);
+      ++lost_count_;
+      if (lost_count_ > lost_thres) {
+        detect_count_ = 0;
+        lost_count_ = 0;
+        tracker_state = LOST;
+        core_estimator_.reset();
+      }
     }
   } else if (tracker_state == TRACKING) {
     if (!matched) {

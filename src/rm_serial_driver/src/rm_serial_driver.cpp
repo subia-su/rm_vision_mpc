@@ -535,6 +535,12 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
       revoke_trajectory(command);
       mpc_->reset();
       planner_status = ex.what();
+    } catch (const std::exception & ex) {
+      // A planning failure is not a serial-port failure. Revoke the previous
+      // trajectory without closing/reopening the USB device.
+      revoke_trajectory(command);
+      mpc_->reset();
+      planner_status = ex.what();
     }
     const double elapsed_ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - reference_origin)

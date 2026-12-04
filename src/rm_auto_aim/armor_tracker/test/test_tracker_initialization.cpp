@@ -262,3 +262,28 @@ TEST(TrackerInitialization, CoreEstimatorKeepsCenterHeightAcrossPlateSwitch)
   EXPECT_NEAR(tracker.target_state(4), 0.44, 0.04);
   EXPECT_GT(std::abs(tracker.dz), 0.03);
 }
+
+TEST(TrackerInitialization, CoreDetectingSurvivesShortDetectionGap)
+{
+  rm_auto_aim::Tracker tracker(
+    0.5, 0.8, 0.7, 0.25, 4.0, 4, 0.25, 0.15, 0.10, 0.10, 0.12, 0.45, true);
+  tracker.tracking_thres = 2;
+  tracker.lost_thres = 5;
+  const Eigen::Vector2d center(3.0, 0.0);
+
+  tracker.init(circularArmorAt(center, 0.40, 0, 0.0, 0U));
+  tracker.update(circularArmorAt(center, 0.40, 0, 0.0, 20'000'000U));
+  ASSERT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::DETECTING);
+
+  auto missing = matchingArmor();
+  missing->header.stamp.sec = 0;
+  missing->header.stamp.nanosec = 40'000'000U;
+  missing->armors.clear();
+  tracker.update(missing);
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::DETECTING);
+
+  tracker.update(circularArmorAt(center, 0.40, 0, 0.0, 60'000'000U));
+  tracker.update(circularArmorAt(center, 0.40, 0, 0.0, 80'000'000U));
+  tracker.update(circularArmorAt(center, 0.40, 0, 0.0, 100'000'000U));
+  EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
+}

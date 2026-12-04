@@ -123,3 +123,29 @@ TEST(TargetEstimator, RejectsAnIsolatedHeightSpikeWithoutResettingState)
   EXPECT_TRUE(estimator.health().measurement_accepted);
   EXPECT_NEAR(estimator.state().center.z(), 0.42, 0.03);
 }
+
+TEST(TargetEstimator, DampsVerticalVelocityAfterRejectedMeasurement)
+{
+  TargetEstimator estimator(TargetEstimatorConfig{});
+  const Eigen::Vector3d center(3.0, 0.5, 0.42);
+  estimator.init(armorAt(0.0, 0, 4, center, 10.0), 10.0);
+
+  constexpr double dt = 0.02;
+  for (int frame = 1; frame <= 20; ++frame) {
+    Eigen::Vector3d moving_center = center;
+    moving_center.z() += 0.005 * frame;
+    estimator.predict(dt);
+    estimator.update(armorAt(0.0, 0, 4, moving_center, 10.0 + frame * dt));
+  }
+  const double before_rejection = std::abs(estimator.state().velocity.z());
+  ASSERT_GT(before_rejection, 0.05);
+
+  estimator.predict(dt);
+  Eigen::Vector3d spike_center = center;
+  spike_center.z() += 1.0;
+  estimator.update(armorAt(0.0, 0, 4, spike_center, 10.0 + 21 * dt));
+
+  ASSERT_FALSE(estimator.health().measurement_accepted);
+  EXPECT_LT(std::abs(estimator.state().velocity.z()), 0.5 * before_rejection);
+  EXPECT_LT(std::abs(estimator.state().velocity.z()), 0.5);
+}

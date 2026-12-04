@@ -21,7 +21,10 @@ TargetEstimator::TargetEstimator(TargetEstimatorConfig config) : config_(config)
     config_.armors_num < 2 || config_.armors_num > 4 || !std::isfinite(config_.initial_radius_m) ||
     config_.initial_radius_m <= 0.0 || !std::isfinite(config_.min_radius_m) ||
     config_.min_radius_m <= 0.0 || !std::isfinite(config_.max_radius_m) ||
-    config_.max_radius_m <= config_.min_radius_m) {
+    config_.max_radius_m <= config_.min_radius_m ||
+    !std::isfinite(config_.max_vertical_speed_mps) || config_.max_vertical_speed_mps <= 0.0 ||
+    !std::isfinite(config_.rejected_velocity_decay) || config_.rejected_velocity_decay < 0.0 ||
+    config_.rejected_velocity_decay >= 1.0) {
     throw std::invalid_argument("invalid target estimator configuration");
   }
 }
@@ -73,6 +76,8 @@ void TargetEstimator::predict(double dt)
 
   x_ = transition * x_;
   x_(6) = wrappedAngle(x_(6));
+  x_(5) =
+    std::max(-config_.max_vertical_speed_mps, std::min(config_.max_vertical_speed_mps, x_(5)));
 
   const double dt2 = dt * dt;
   const double dt3 = dt2 * dt;
@@ -144,6 +149,7 @@ void TargetEstimator::update(const WorldArmor & armor)
     ++health_.accepted_frames;
     recent_measurements_.push_back(true);
   } else {
+    x_(5) *= config_.rejected_velocity_decay;
     ++health_.rejected_frames;
     recent_measurements_.push_back(false);
   }

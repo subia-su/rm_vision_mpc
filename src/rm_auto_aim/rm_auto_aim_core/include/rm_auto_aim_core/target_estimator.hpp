@@ -52,6 +52,8 @@ struct TargetEstimatorConfig
   double process_radius_variance = 1.0;
   double default_position_std_m = 0.10;
   double default_yaw_std_rad = 0.10;
+  double max_vertical_speed_mps = 0.50;
+  double rejected_velocity_decay = 0.25;
   double nis_threshold = 9.487729036781154;  // chi-square(4), 95%
   std::size_t health_window = 20;
   double max_rejection_rate = 0.50;
