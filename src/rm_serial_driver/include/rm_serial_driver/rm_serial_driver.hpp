@@ -30,6 +30,7 @@
 #include "auto_aim_interfaces/msg/armors.hpp"
 #include "auto_aim_interfaces/msg/target.hpp"
 #include "rm_serial_driver/aim_reference.hpp"
+#include "rm_serial_driver/aim_reference_guard.hpp"
 #include "rm_serial_driver/detection_freshness_gate.hpp"
 #include "rm_serial_driver/feedback_state.hpp"
 #include "rm_serial_driver/mpc_frame_diagnostics.hpp"
@@ -100,6 +101,7 @@ private:
   std::unique_ptr<DetectionFreshnessGate> detection_gate_;
   std::unique_ptr<TargetYawRateGuard> target_yaw_guard_;
   std::unique_ptr<TargetHeightGuard> target_height_guard_;
+  std::unique_ptr<AimReferenceGuard> aim_reference_guard_;
   double detection_timeout_ms_ = 60.0;
   double detection_max_image_radius_px_ = 240.0;
   double detection_min_pnp_quality_ = 0.01;

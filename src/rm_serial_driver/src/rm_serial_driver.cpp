@@ -104,6 +104,16 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.target_height_filter_time_constant_s", 0.12, startup_only);
   const int target_height_median_window =
     declare_parameter("aim.target_height_median_window", 7, startup_only);
+  const double aim_reference_yaw_filter_time_constant =
+    declare_parameter("aim.reference_yaw_filter_time_constant_s", 0.06, startup_only);
+  const double aim_reference_pitch_filter_time_constant =
+    declare_parameter("aim.reference_pitch_filter_time_constant_s", 0.06, startup_only);
+  const double aim_reference_yaw_deadband =
+    declare_parameter("aim.reference_yaw_deadband_rad", 0.0015, startup_only);
+  const double aim_reference_pitch_deadband =
+    declare_parameter("aim.reference_pitch_deadband_rad", 0.0008, startup_only);
+  const double aim_reference_hold_timeout =
+    declare_parameter("aim.reference_hold_timeout_s", 0.5, startup_only);
   MpcLimits limits;
   limits.yaw_speed = declare_parameter("mpc.yaw_speed_limit", 5.0, startup_only);
   limits.pitch_speed = declare_parameter("mpc.pitch_speed_limit", 0.6, startup_only);
@@ -138,7 +148,15 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     !std::isfinite(target_height_hold_timeout) || target_height_hold_timeout <= 0.0 ||
     target_height_hold_timeout > 5.0 || !std::isfinite(target_height_filter_time_constant) ||
     target_height_filter_time_constant <= 0.0 || target_height_filter_time_constant > 1.0 ||
-    target_height_median_window < 3 || target_height_median_window > 15) {
+    target_height_median_window < 3 || target_height_median_window > 15 ||
+    !std::isfinite(aim_reference_yaw_filter_time_constant) ||
+    aim_reference_yaw_filter_time_constant <= 0.0 || aim_reference_yaw_filter_time_constant > 1.0 ||
+    !std::isfinite(aim_reference_pitch_filter_time_constant) ||
+    aim_reference_pitch_filter_time_constant <= 0.0 ||
+    aim_reference_pitch_filter_time_constant > 1.0 || !std::isfinite(aim_reference_yaw_deadband) ||
+    aim_reference_yaw_deadband < 0.0 || !std::isfinite(aim_reference_pitch_deadband) ||
+    aim_reference_pitch_deadband < 0.0 || !std::isfinite(aim_reference_hold_timeout) ||
+    aim_reference_hold_timeout <= 0.0 || aim_reference_hold_timeout > 5.0) {
     throw std::invalid_argument("invalid ballistic, planning, or A6 freshness parameters");
   }
   DetectionFreshnessConfig detection_config;
@@ -160,6 +178,13 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   height_guard_config.filter_time_constant_s = target_height_filter_time_constant;
   height_guard_config.median_window = static_cast<std::size_t>(target_height_median_window);
   target_height_guard_ = std::make_unique<TargetHeightGuard>(height_guard_config);
+  AimReferenceGuardConfig reference_guard_config;
+  reference_guard_config.yaw_time_constant_s = aim_reference_yaw_filter_time_constant;
+  reference_guard_config.pitch_time_constant_s = aim_reference_pitch_filter_time_constant;
+  reference_guard_config.yaw_deadband_rad = aim_reference_yaw_deadband;
+  reference_guard_config.pitch_deadband_rad = aim_reference_pitch_deadband;
+  reference_guard_config.hold_timeout_s = aim_reference_hold_timeout;
+  aim_reference_guard_ = std::make_unique<AimReferenceGuard>(reference_guard_config);
   mpc_ = std::make_unique<MpcPlanner>(
     mpc_horizon_, mpc_dt_, limits, weights, trajectory_policy_.ttl_ms * 0.001);
   feedback_state_ = FeedbackStateEstimator(limits);
@@ -182,6 +207,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     get_logger(), "Target height guard: %.2f m/s, hold %.2f s, filter %.2f s, median %d",
     target_height_max_vertical_speed, target_height_hold_timeout,
     target_height_filter_time_constant, target_height_median_window);
+  RCLCPP_INFO(
+    get_logger(), "Aim reference guard: yaw %.2f s/%.4f rad, pitch %.2f s/%.4f rad",
+    aim_reference_yaw_filter_time_constant, aim_reference_yaw_deadband,
+    aim_reference_pitch_filter_time_constant, aim_reference_pitch_deadband);
 
   // TF broadcaster
   timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
@@ -382,6 +411,7 @@ void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr m
     msg->v_yaw = guarded.v_yaw;
   } else {
     target_yaw_guard_->reset();
+    aim_reference_guard_->reset();
   }
   bool reset_detection_gate = false;
   {
@@ -537,6 +567,16 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
         }
         ReferenceTrace trace;
         auto reference = build_reference_window(frame.target, message_age, frame.config, &trace);
+        const std::size_t center = mpc_horizon_ / 2;
+        const auto guarded_reference = aim_reference_guard_->update(
+          msg->id, this->now().seconds(), reference.at(center).yaw, reference.at(center).pitch);
+        const double yaw_offset =
+          AimReferenceGuard::wrap(guarded_reference.yaw - reference.at(center).yaw);
+        const double pitch_offset = guarded_reference.pitch - reference.at(center).pitch;
+        for (auto & point : reference) {
+          point.yaw = AimReferenceGuard::wrap(point.yaw + yaw_offset);
+          point.pitch += pitch_offset;
+        }
         if (!trace.armor_indices.empty()) {
           locked_armor_ = trace.armor_indices.front();
         }
@@ -544,7 +584,6 @@ void RMSerialDriver::sendData(const auto_aim_interfaces::msg::Target::SharedPtr 
           frame.reference = reference;
           frame.trace = std::move(trace);
         }
-        const std::size_t center = mpc_horizon_ / 2;
         reference_yaw = reference.at(center).yaw;
         reference_pitch = reference.at(center).pitch;
         frame.reference_initial = {reference.front().yaw, reference.front().pitch, 0.0, 0.0};

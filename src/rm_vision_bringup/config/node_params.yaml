@@ -48,6 +48,11 @@
     aim.target_height_hold_timeout_s: 1.0
     aim.target_height_filter_time_constant_s: 0.12
     aim.target_height_median_window: 7
+    aim.reference_yaw_filter_time_constant_s: 0.06
+    aim.reference_pitch_filter_time_constant_s: 0.06
+    aim.reference_yaw_deadband_rad: 0.0015
+    aim.reference_pitch_deadband_rad: 0.0008
+    aim.reference_hold_timeout_s: 0.5
     mpc.angle_weight: 30.0
     mpc.speed_weight: 0.8
     mpc.acceleration_weight: 0.04
