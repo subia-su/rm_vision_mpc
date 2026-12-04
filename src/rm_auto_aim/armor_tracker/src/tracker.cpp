@@ -27,7 +27,8 @@ Tracker::Tracker(
   double max_match_distance, double max_match_yaw_diff, double confidence_reference,
   double confidence_min_scale, double confidence_max_scale, std::size_t pending_confirmations,
   double pending_max_age_seconds, double min_pnp_quality, double pnp_position_std_reference_m,
-  double pnp_yaw_std_reference_rad, double max_z_innovation_m, double jump_min_pnp_quality)
+  double pnp_yaw_std_reference_rad, double max_z_innovation_m, double jump_min_pnp_quality,
+  bool use_core_estimator)
 : tracker_state(LOST),
   tracked_id(std::string("")),
   measurement(Eigen::VectorXd::Zero(4)),
@@ -44,6 +45,7 @@ Tracker::Tracker(
   pnp_yaw_std_reference_rad_(pnp_yaw_std_reference_rad),
   max_z_innovation_m_(max_z_innovation_m),
   jump_min_pnp_quality_(jump_min_pnp_quality),
+  use_core_estimator_(use_core_estimator),
   last_yaw_(0.0)
 {
   if (
@@ -81,6 +83,18 @@ void Tracker::init(const Armors::SharedPtr & armors_msg)
     return;
   }
 
+  if (use_core_estimator_) {
+    tracked_id = tracked_armor.number;
+    updateArmorsNum(tracked_armor);
+    const double stamp_seconds = rclcpp::Time(armors_msg->header.stamp).seconds();
+    initCoreEstimator(tracked_armor, stamp_seconds);
+    tracker_state = DETECTING;
+    detect_count_ = 0;
+    lost_count_ = 0;
+    resetPending();
+    return;
+  }
+
   initEKF(tracked_armor);
   RCLCPP_DEBUG(rclcpp::get_logger("armor_tracker"), "Init EKF!");
 
@@ -93,6 +107,11 @@ void Tracker::init(const Armors::SharedPtr & armors_msg)
 
 void Tracker::update(const Armors::SharedPtr & armors_msg)
 {
+  if (use_core_estimator_) {
+    updateCoreEstimator(armors_msg);
+    return;
+  }
+
   // KF predict
   Eigen::VectorXd ekf_prediction = ekf.predict();
   RCLCPP_DEBUG(rclcpp::get_logger("armor_tracker"), "EKF predict");
@@ -274,6 +293,14 @@ void Tracker::update(const Armors::SharedPtr & armors_msg)
   }
 }
 
+rm_auto_aim_core::TrackingHealth Tracker::coreHealth() const
+{
+  if (!core_estimator_) {
+    return {};
+  }
+  return core_estimator_->health();
+}
+
 void Tracker::initEKF(const Armor & a)
 {
   double xa = a.pose.position.x;
@@ -291,6 +318,180 @@ void Tracker::initEKF(const Armor & a)
   target_state << xc, 0, yc, 0, za, 0, yaw, 0, r;
 
   ekf.setState(target_state);
+}
+
+void Tracker::initCoreEstimator(const Armor & armor, double stamp_seconds)
+{
+  rm_auto_aim_core::TargetEstimatorConfig config;
+  config.armors_num = static_cast<std::size_t>(tracked_armors_num);
+  config.initial_radius_m = 0.20;
+  config.default_position_std_m = pnp_position_std_reference_m_;
+  config.default_yaw_std_rad = pnp_yaw_std_reference_rad_;
+  core_estimator_ = std::make_unique<rm_auto_aim_core::TargetEstimator>(config);
+
+  rm_auto_aim_core::WorldArmor world;
+  world.id = armor.number;
+  world.size =
+    armor.type == "large" ? rm_auto_aim_core::ArmorSize::LARGE : rm_auto_aim_core::ArmorSize::SMALL;
+  world.position =
+    Eigen::Vector3d(armor.pose.position.x, armor.pose.position.y, armor.pose.position.z);
+  world.yaw = armorYaw(armor.pose.orientation, 0.0);
+  world.stamp_seconds = stamp_seconds;
+  world.position_std_m = armor.pnp_position_std_m;
+  world.yaw_std_rad = armor.pnp_yaw_std_rad;
+  world.quality = armorQuality(armor);
+  world.ambiguous = armor.pnp_ambiguous;
+  core_estimator_->init(world, stamp_seconds);
+  core_stamp_seconds_ = stamp_seconds;
+  syncCoreState();
+}
+
+bool Tracker::updateCoreEstimator(const Armors::SharedPtr & armors_msg)
+{
+  measurement_accepted = false;
+  measurement_quality = 0.0;
+  if (!core_estimator_) {
+    tracker_state = LOST;
+    return false;
+  }
+
+  const double stamp_seconds = rclcpp::Time(armors_msg->header.stamp).seconds();
+  const double dt = stamp_seconds - core_stamp_seconds_;
+  if (!std::isfinite(dt) || dt <= 1.0e-6 || dt > 0.5) {
+    core_estimator_.reset();
+    tracker_state = LOST;
+    return false;
+  }
+
+  core_estimator_->predict(dt);
+  core_stamp_seconds_ = stamp_seconds;
+  syncCoreState();
+  const auto predicted_armors = core_estimator_->armors();
+  const auto predicted_state = core_estimator_->state();
+
+  bool have_best = false;
+  Armor best_armor;
+  rm_auto_aim_core::WorldArmor best_world;
+  double best_score = DBL_MAX;
+  double best_position_diff = DBL_MAX;
+  double best_yaw_diff = DBL_MAX;
+  for (const auto & armor : armors_msg->armors) {
+    if (armor.number != tracked_id) {
+      continue;
+    }
+    const double quality = armorQuality(armor);
+    if (quality < min_pnp_quality_) {
+      continue;
+    }
+    const geometry_msgs::msg::Point & point = armor.pose.position;
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+      continue;
+    }
+
+    const double yaw = armorYaw(armor.pose.orientation, predicted_state.yaw);
+    rm_auto_aim_core::WorldArmor world;
+    world.id = armor.number;
+    world.size = armor.type == "large" ? rm_auto_aim_core::ArmorSize::LARGE
+                                       : rm_auto_aim_core::ArmorSize::SMALL;
+    world.position = Eigen::Vector3d(point.x, point.y, point.z);
+    world.yaw = yaw;
+    world.stamp_seconds = stamp_seconds;
+    world.position_std_m = armor.pnp_position_std_m;
+    world.yaw_std_rad = armor.pnp_yaw_std_rad;
+    world.quality = quality;
+    world.ambiguous = armor.pnp_ambiguous;
+
+    double candidate_score = DBL_MAX;
+    double candidate_position_diff = DBL_MAX;
+    double candidate_yaw_diff = DBL_MAX;
+    for (const auto & predicted : predicted_armors) {
+      const double position_diff = (world.position - predicted.position).norm();
+      const double yaw_diff = std::abs(angles::shortest_angular_distance(world.yaw, predicted.yaw));
+      const double score = position_diff / std::max(0.10, world.position_std_m) +
+                           yaw_diff / std::max(0.10, world.yaw_std_rad);
+      if (score < candidate_score) {
+        candidate_score = score;
+        candidate_position_diff = position_diff;
+        candidate_yaw_diff = yaw_diff;
+      }
+    }
+    if (candidate_score < best_score) {
+      best_score = candidate_score;
+      best_armor = armor;
+      best_world = world;
+      best_position_diff = candidate_position_diff;
+      best_yaw_diff = candidate_yaw_diff;
+      info_position_diff = best_position_diff;
+      info_yaw_diff = best_yaw_diff;
+      info_pnp_quality = quality;
+      have_best = true;
+    }
+  }
+
+  bool matched = false;
+  if (have_best) {
+    core_estimator_->update(best_world);
+    const auto health = core_estimator_->health();
+    measurement_accepted = health.measurement_accepted;
+    syncCoreState();
+    if (health.diverged) {
+      core_estimator_.reset();
+      tracker_state = LOST;
+      return false;
+    }
+    if (health.measurement_accepted) {
+      tracked_armor = best_armor;
+      const geometry_msgs::msg::Point & point = best_armor.pose.position;
+      measurement = Eigen::Vector4d(point.x, point.y, point.z, best_world.yaw);
+      measurement_quality = health.measurement_accepted ? armorQuality(best_armor) : 0.0;
+      matched = true;
+    }
+  }
+
+  if (tracker_state == DETECTING) {
+    if (matched) {
+      ++detect_count_;
+      if (detect_count_ > tracking_thres) {
+        detect_count_ = 0;
+        tracker_state = TRACKING;
+      }
+    } else {
+      detect_count_ = 0;
+      tracker_state = LOST;
+      core_estimator_.reset();
+    }
+  } else if (tracker_state == TRACKING) {
+    if (!matched) {
+      tracker_state = TEMP_LOST;
+      lost_count_ = 1;
+    }
+  } else if (tracker_state == TEMP_LOST) {
+    if (!matched) {
+      ++lost_count_;
+      if (lost_count_ > lost_thres) {
+        lost_count_ = 0;
+        tracker_state = LOST;
+        core_estimator_.reset();
+      }
+    } else {
+      tracker_state = TRACKING;
+      lost_count_ = 0;
+    }
+  }
+  return matched;
+}
+
+void Tracker::syncCoreState()
+{
+  if (!core_estimator_) {
+    return;
+  }
+  const auto state = core_estimator_->state();
+  target_state = Eigen::VectorXd::Zero(9);
+  target_state << state.center.x(), state.velocity.x(), state.center.y(), state.velocity.y(),
+    state.center.z(), state.velocity.z(), state.yaw, state.yaw_rate, state.radius;
+  another_r = state.radius + state.radius_delta;
+  dz = state.z_delta;
 }
 
 void Tracker::updateArmorsNum(const Armor & armor)

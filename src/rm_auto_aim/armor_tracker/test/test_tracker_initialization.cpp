@@ -42,6 +42,28 @@ auto_aim_interfaces::msg::Armors::SharedPtr armorAt(
   return message;
 }
 
+auto_aim_interfaces::msg::Armors::SharedPtr circularArmorAt(
+  const Eigen::Vector2d & center, double z, int armor_index, double yaw, std::uint32_t stamp_ns)
+{
+  constexpr double radius = 0.20;
+  const double plate_yaw = yaw + armor_index * M_PI / 2.0;
+  auto message = matchingArmor();
+  message->header.stamp.sec = 0;
+  message->header.stamp.nanosec = stamp_ns;
+  auto & armor = message->armors[0];
+  armor.pose.position.x = center.x() - radius * std::cos(plate_yaw);
+  armor.pose.position.y = center.y() - radius * std::sin(plate_yaw);
+  armor.pose.position.z = z;
+  armor.pose.orientation.x = 0.0;
+  armor.pose.orientation.y = 0.0;
+  armor.pose.orientation.z = std::sin(plate_yaw / 2.0);
+  armor.pose.orientation.w = std::cos(plate_yaw / 2.0);
+  armor.pnp_quality = 0.90F;
+  armor.pnp_position_std_m = 0.05F;
+  armor.pnp_yaw_std_rad = 0.05F;
+  return message;
+}
+
 rm_auto_aim::Tracker configuredTracker()
 {
   rm_auto_aim::Tracker tracker(1.0, 2.0);
@@ -217,4 +239,26 @@ TEST(TrackerInitialization, RejectsLowQualityHeightJump)
   EXPECT_FALSE(tracker.measurement_accepted);
   EXPECT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TEMP_LOST);
   EXPECT_LT(std::abs(tracker.target_state(4)), 0.05);
+}
+
+TEST(TrackerInitialization, CoreEstimatorKeepsCenterHeightAcrossPlateSwitch)
+{
+  rm_auto_aim::Tracker tracker(
+    0.5, 0.8, 0.7, 0.25, 4.0, 4, 0.25, 0.15, 0.10, 0.10, 0.12, 0.45, true);
+  tracker.tracking_thres = 1;
+  tracker.lost_thres = 100;
+  const Eigen::Vector2d center(3.0, 0.0);
+
+  tracker.init(circularArmorAt(center, 0.40, 0, 0.0, 0U));
+  tracker.update(circularArmorAt(center, 0.40, 0, 0.0, 20'000'000U));
+  tracker.update(circularArmorAt(center, 0.40, 0, 0.0, 40'000'000U));
+  ASSERT_EQ(tracker.tracker_state, rm_auto_aim::Tracker::TRACKING);
+
+  for (std::uint32_t index = 1; index <= 20; ++index) {
+    tracker.update(circularArmorAt(center, 0.48, 1, 0.0, (2 + index) * 20'000'000U));
+  }
+
+  EXPECT_TRUE(tracker.measurement_accepted);
+  EXPECT_NEAR(tracker.target_state(4), 0.44, 0.04);
+  EXPECT_GT(std::abs(tracker.dz), 0.03);
 }

@@ -19,6 +19,7 @@
 #include "armor_tracker/extended_kalman_filter.hpp"
 #include "auto_aim_interfaces/msg/armors.hpp"
 #include "auto_aim_interfaces/msg/target.hpp"
+#include "rm_auto_aim_core/target_estimator.hpp"
 
 namespace rm_auto_aim
 {
@@ -34,7 +35,7 @@ public:
     std::size_t pending_confirmations = 4, double pending_max_age_seconds = 0.25,
     double min_pnp_quality = 0.15, double pnp_position_std_reference_m = 0.10,
     double pnp_yaw_std_reference_rad = 0.10, double max_z_innovation_m = 0.12,
-    double jump_min_pnp_quality = 0.45);
+    double jump_min_pnp_quality = 0.45, bool use_core_estimator = false);
 
   using Armors = auto_aim_interfaces::msg::Armors;
   using Armor = auto_aim_interfaces::msg::Armor;
@@ -42,6 +43,8 @@ public:
   void init(const Armors::SharedPtr & armors_msg);
 
   void update(const Armors::SharedPtr & armors_msg);
+
+  rm_auto_aim_core::TrackingHealth coreHealth() const;
 
   ExtendedKalmanFilter ekf;
 
@@ -75,6 +78,12 @@ public:
 private:
   void initEKF(const Armor & a);
 
+  void initCoreEstimator(const Armor & armor, double stamp_seconds);
+
+  bool updateCoreEstimator(const Armors::SharedPtr & armors_msg);
+
+  void syncCoreState();
+
   void updateArmorsNum(const Armor & a);
 
   void handleArmorJump(const Armor & a);
@@ -105,6 +114,9 @@ private:
   double pnp_yaw_std_reference_rad_;
   double max_z_innovation_m_;
   double jump_min_pnp_quality_;
+  bool use_core_estimator_;
+  double core_stamp_seconds_ = 0.0;
+  std::unique_ptr<rm_auto_aim_core::TargetEstimator> core_estimator_;
 
   int detect_count_ = 0;
   int lost_count_ = 0;

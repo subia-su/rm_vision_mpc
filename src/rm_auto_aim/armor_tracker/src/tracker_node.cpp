@@ -39,6 +39,7 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
     this->declare_parameter("tracker.pnp_yaw_std_reference_rad", 0.10);
   const double max_z_innovation_m = this->declare_parameter("tracker.max_z_innovation_m", 0.12);
   const double jump_min_pnp_quality = this->declare_parameter("tracker.jump_min_pnp_quality", 0.45);
+  const bool use_core_estimator = this->declare_parameter("tracker.use_core_estimator", true);
   if (
     pending_confirmations < 1 || pending_confirmations > 10 ||
     !std::isfinite(pending_max_age_seconds) || pending_max_age_seconds <= 0.0 ||
@@ -54,9 +55,12 @@ ArmorTrackerNode::ArmorTrackerNode(const rclcpp::NodeOptions & options)
     max_match_distance, max_match_yaw_diff, confidence_reference, confidence_min_scale,
     confidence_max_scale, static_cast<std::size_t>(pending_confirmations), pending_max_age_seconds,
     min_pnp_quality, pnp_position_std_reference_m, pnp_yaw_std_reference_rad, max_z_innovation_m,
-    jump_min_pnp_quality);
+    jump_min_pnp_quality, use_core_estimator);
   tracker_->tracking_thres = this->declare_parameter("tracker.tracking_thres", 5);
   lost_time_thres_ = this->declare_parameter("tracker.lost_time_thres", 0.3);
+  RCLCPP_INFO(
+    this->get_logger(), "Target estimator backend: %s",
+    use_core_estimator ? "core-11d" : "legacy-9d");
 
   // EKF
   // xa = x_armor, xc = x_robot_center

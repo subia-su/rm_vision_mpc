@@ -116,6 +116,7 @@
       confidence_r_max_scale: 4.0
 
     tracker:
+      use_core_estimator: true
       max_match_distance: 0.5
       max_match_yaw_diff: 0.8
       # A target jump reinitializes the EKF, so require a longer, high-quality
