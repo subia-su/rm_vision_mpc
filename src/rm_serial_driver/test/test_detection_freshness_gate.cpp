@@ -38,6 +38,7 @@ int main()
   gate.reset();
   assert(gate.consecutive_frames() == 0 && !gate.ready(600));
   assert(rm_serial_driver::detectionWithinImageRadius(200.0, 240.0));
+  assert(rm_serial_driver::detectionWithinImageRadius(243.0, 300.0));
   assert(!rm_serial_driver::detectionWithinImageRadius(250.0, 240.0));
   assert(!rm_serial_driver::detectionWithinImageRadius(NAN, 240.0));
   assert(rm_serial_driver::detectionQualityAccepted(0.2F, 2.0F, 0.01));

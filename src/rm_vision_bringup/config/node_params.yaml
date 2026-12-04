@@ -36,7 +36,7 @@
     trajectory.world_pitch_max: 1.5707963267948966
     aim.target_timeout_ms: 50.0
     aim.detection_freshness_timeout_ms: 60.0
-    aim.detection_max_image_radius_px: 240.0
+    aim.detection_max_image_radius_px: 300.0
     aim.detection_min_pnp_quality: 0.10
     aim.reacquire_required_frames: 3
     aim.target_yaw_reversal_window_ms: 500.0

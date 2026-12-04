@@ -81,7 +81,7 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   detection_timeout_ms_ =
     declare_parameter("aim.detection_freshness_timeout_ms", 60.0, startup_only);
   detection_max_image_radius_px_ =
-    declare_parameter("aim.detection_max_image_radius_px", 240.0, startup_only);
+    declare_parameter("aim.detection_max_image_radius_px", 300.0, startup_only);
   detection_min_pnp_quality_ =
     declare_parameter("aim.detection_min_pnp_quality", 0.10, startup_only);
   detection_required_frames_ = static_cast<std::size_t>(
