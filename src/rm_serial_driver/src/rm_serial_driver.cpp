@@ -92,6 +92,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.target_yaw_unstable_hold_ms", 300.0, startup_only);
   target_yaw_max_reversals_ = static_cast<std::size_t>(
     declare_parameter<int>("aim.target_yaw_max_reversals", 2, startup_only));
+  const double target_height_max_vertical_speed =
+    declare_parameter("aim.target_max_vertical_speed_mps", 0.35, startup_only);
+  const double target_height_hold_timeout =
+    declare_parameter("aim.target_height_hold_timeout_s", 1.0, startup_only);
   MpcLimits limits;
   limits.yaw_speed = declare_parameter("mpc.yaw_speed_limit", 5.0, startup_only);
   limits.pitch_speed = declare_parameter("mpc.pitch_speed_limit", 0.6, startup_only);
@@ -118,7 +122,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     target_yaw_reversal_window_ms_ <= 0.0 || target_yaw_reversal_window_ms_ > 2000.0 ||
     !std::isfinite(target_yaw_unstable_hold_ms_) || target_yaw_unstable_hold_ms_ < 0.0 ||
     target_yaw_unstable_hold_ms_ > 2000.0 || target_yaw_max_reversals_ < 1 ||
-    target_yaw_max_reversals_ > 20) {
+    target_yaw_max_reversals_ > 20 || !std::isfinite(target_height_max_vertical_speed) ||
+    target_height_max_vertical_speed <= 0.0 || target_height_max_vertical_speed > 2.0 ||
+    !std::isfinite(target_height_hold_timeout) || target_height_hold_timeout <= 0.0 ||
+    target_height_hold_timeout > 5.0) {
     throw std::invalid_argument("invalid ballistic, planning, or A6 freshness parameters");
   }
   DetectionFreshnessConfig detection_config;
@@ -132,6 +139,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     static_cast<std::uint64_t>(target_yaw_unstable_hold_ms_ * 1'000'000.0);
   yaw_guard_config.max_reversals = target_yaw_max_reversals_;
   target_yaw_guard_ = std::make_unique<TargetYawRateGuard>(yaw_guard_config);
+  TargetHeightGuardConfig height_guard_config;
+  height_guard_config.max_vertical_speed_mps = target_height_max_vertical_speed;
+  height_guard_config.hold_timeout_s = target_height_hold_timeout;
+  target_height_guard_ = std::make_unique<TargetHeightGuard>(height_guard_config);
   mpc_ = std::make_unique<MpcPlanner>(
     mpc_horizon_, mpc_dt_, limits, weights, trajectory_policy_.ttl_ms * 0.001);
   feedback_state_ = FeedbackStateEstimator(limits);
@@ -148,6 +159,9 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   RCLCPP_INFO(
     get_logger(), "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms",
     target_yaw_max_reversals_, target_yaw_reversal_window_ms_, target_yaw_unstable_hold_ms_);
+  RCLCPP_INFO(
+    get_logger(), "Target height guard: %.2f m/s, hold %.2f s", target_height_max_vertical_speed,
+    target_height_hold_timeout);
 
   // TF broadcaster
   timestamp_offset_ = this->declare_parameter("timestamp_offset", 0.0);
@@ -331,6 +345,13 @@ void RMSerialDriver::receiveData()
 void RMSerialDriver::receiveTarget(auto_aim_interfaces::msg::Target::SharedPtr msg)
 {
   if (msg->tracking) {
+    const auto guarded_height = target_height_guard_->update(
+      msg->id, rclcpp::Time(msg->header.stamp).seconds(), msg->position.z, msg->dz,
+      msg->velocity.z);
+    msg->position.z = guarded_height.z;
+    msg->dz = guarded_height.dz;
+    msg->velocity.z = guarded_height.vz;
+
     const auto now_ns =
       static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                    std::chrono::steady_clock::now().time_since_epoch())
