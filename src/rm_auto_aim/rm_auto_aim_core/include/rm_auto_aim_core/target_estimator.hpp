@@ -56,6 +56,8 @@ struct TargetEstimatorConfig
   double rejected_velocity_decay = 0.25;
   double armor_switch_score_margin = 0.25;
   std::size_t armor_switch_confirmations = 2;
+  double ambiguous_yaw_correction_rad = 0.10;
+  double ambiguous_yaw_rate_correction_rad_s = 0.50;
   double nis_threshold = 9.487729036781154;  // chi-square(4), 95%
   std::size_t health_window = 20;
   double max_rejection_rate = 0.50;

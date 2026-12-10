@@ -15,3 +15,7 @@ experiments/yolo26_onnx_cpu/samples/*.jpg
 # Python
 __pycache__/
 *.pyc
+.venv
+
+# Runtime-generated vendor caches
+$(ALLUSERSPROFILE)/

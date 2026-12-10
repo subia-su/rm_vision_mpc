@@ -98,6 +98,10 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     declare_parameter("aim.target_stable_yaw_filter_time_constant_s", 0.10, startup_only);
   const double target_stable_yaw_rate_threshold =
     declare_parameter("aim.target_stable_yaw_rate_threshold_rad_s", 0.50, startup_only);
+  const double target_moving_yaw_filter_time_constant =
+    declare_parameter("aim.target_moving_yaw_filter_time_constant_s", 0.03, startup_only);
+  const double target_moving_yaw_innovation_limit =
+    declare_parameter("aim.target_moving_yaw_innovation_limit_rad", 0.20, startup_only);
   const double target_height_max_vertical_speed =
     declare_parameter("aim.target_max_vertical_speed_mps", 0.35, startup_only);
   const double target_height_hold_timeout =
@@ -156,10 +160,15 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
     !std::isfinite(target_stable_yaw_filter_time_constant) ||
     target_stable_yaw_filter_time_constant <= 0.0 || target_stable_yaw_filter_time_constant > 1.0 ||
     !std::isfinite(target_stable_yaw_rate_threshold) || target_stable_yaw_rate_threshold <= 0.0 ||
-    target_stable_yaw_rate_threshold > 5.0 || !std::isfinite(target_height_max_vertical_speed) ||
-    target_height_max_vertical_speed <= 0.0 || target_height_max_vertical_speed > 2.0 ||
-    !std::isfinite(target_height_hold_timeout) || target_height_hold_timeout <= 0.0 ||
-    target_height_hold_timeout > 5.0 || !std::isfinite(target_height_filter_time_constant) ||
+    target_stable_yaw_rate_threshold > 5.0 ||
+    !std::isfinite(target_moving_yaw_filter_time_constant) ||
+    target_moving_yaw_filter_time_constant <= 0.0 || target_moving_yaw_filter_time_constant > 1.0 ||
+    !std::isfinite(target_moving_yaw_innovation_limit) ||
+    target_moving_yaw_innovation_limit <= 0.0 || target_moving_yaw_innovation_limit > 1.0 ||
+    !std::isfinite(target_height_max_vertical_speed) || target_height_max_vertical_speed <= 0.0 ||
+    target_height_max_vertical_speed > 2.0 || !std::isfinite(target_height_hold_timeout) ||
+    target_height_hold_timeout <= 0.0 || target_height_hold_timeout > 5.0 ||
+    !std::isfinite(target_height_filter_time_constant) ||
     target_height_filter_time_constant <= 0.0 || target_height_filter_time_constant > 1.0 ||
     target_height_median_window < 3 || target_height_median_window > 15 ||
     !std::isfinite(target_planar_max_speed) || target_planar_max_speed <= 0.0 ||
@@ -194,6 +203,8 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   yaw_guard_config.max_reversals = target_yaw_max_reversals_;
   yaw_guard_config.stable_yaw_filter_time_constant_s = target_stable_yaw_filter_time_constant;
   yaw_guard_config.stable_yaw_rate_threshold_rad_s = target_stable_yaw_rate_threshold;
+  yaw_guard_config.moving_yaw_filter_time_constant_s = target_moving_yaw_filter_time_constant;
+  yaw_guard_config.moving_yaw_innovation_limit_rad = target_moving_yaw_innovation_limit;
   target_yaw_guard_ = std::make_unique<TargetYawRateGuard>(yaw_guard_config);
   TargetHeightGuardConfig height_guard_config;
   height_guard_config.max_vertical_speed_mps = target_height_max_vertical_speed;
@@ -230,9 +241,11 @@ RMSerialDriver::RMSerialDriver(const rclcpp::NodeOptions & options)
   RCLCPP_INFO(get_logger(), "Detection gate minimum PnP quality: %.2f", detection_min_pnp_quality_);
   RCLCPP_INFO(
     get_logger(),
-    "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms, filter %.2f s below %.2f rad/s",
+    "Target yaw guard: %zu reversals / %.1f ms, hold %.1f ms, stable %.2f s <= %.2f rad/s, "
+    "moving %.2f s limit %.2f rad",
     target_yaw_max_reversals_, target_yaw_reversal_window_ms_, target_yaw_unstable_hold_ms_,
-    target_stable_yaw_filter_time_constant, target_stable_yaw_rate_threshold);
+    target_stable_yaw_filter_time_constant, target_stable_yaw_rate_threshold,
+    target_moving_yaw_filter_time_constant, target_moving_yaw_innovation_limit);
   RCLCPP_INFO(get_logger(), "Target holdover: %d ms", target_holdover_ms);
   RCLCPP_INFO(
     get_logger(), "Target height guard: %.2f m/s, hold %.2f s, filter %.2f s, median %d",

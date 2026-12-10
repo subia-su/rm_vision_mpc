@@ -182,3 +182,37 @@ TEST(TargetEstimator, HysteresisRejectsMarginalArmorSwitchAndConfirmsClearSwitch
   estimator.update(clear_switch);
   EXPECT_EQ(estimator.health().armor_index, 1);
 }
+
+TEST(TargetEstimator, AmbiguousMeasurementCannotApplyAnUnboundedYawJump)
+{
+  TargetEstimator estimator(TargetEstimatorConfig{});
+  auto initial = armorAt(0.0, 0, 4);
+  initial.position_std_m = 0.17;
+  initial.yaw_std_rad = 1.00;
+  initial.quality = 0.24;
+  estimator.init(initial, 10.0);
+  const double yaw_before = estimator.state().yaw;
+
+  for (int frame = 1; frame <= 8; ++frame) {
+    estimator.predict(0.02);
+    auto rejected = armorAt(0.0, 0, 4);
+    rejected.position.z() += 0.8;
+    rejected.stamp_seconds = 10.0 + 0.02 * frame;
+    estimator.update(rejected);
+    ASSERT_FALSE(estimator.health().measurement_accepted);
+  }
+
+  estimator.predict(0.02);
+  auto ambiguous = armorAt(0.7, 0, 4);
+  ambiguous.stamp_seconds = 10.18;
+  ambiguous.position_std_m = 0.17;
+  ambiguous.yaw_std_rad = 1.00;
+  ambiguous.quality = 0.24;
+  ambiguous.ambiguous = true;
+  estimator.update(ambiguous);
+
+  ASSERT_TRUE(estimator.health().measurement_accepted);
+  const double yaw_correction =
+    std::abs(std::remainder(estimator.state().yaw - yaw_before, 2.0 * M_PI));
+  EXPECT_LE(yaw_correction, 0.10);
+}

@@ -1,11 +1,13 @@
 #ifndef RM_SERIAL_DRIVER__TARGET_YAW_RATE_GUARD_HPP_
 #define RM_SERIAL_DRIVER__TARGET_YAW_RATE_GUARD_HPP_
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace rm_serial_driver
 {
@@ -16,6 +18,8 @@ struct TargetYawRateGuardConfig
   double reversal_deadband_rad_s = 0.2;
   double stable_yaw_filter_time_constant_s = 0.10;
   double stable_yaw_rate_threshold_rad_s = 0.50;
+  double moving_yaw_filter_time_constant_s = 0.03;
+  double moving_yaw_innovation_limit_rad = 0.20;
   std::size_t max_reversals = 2;
 };
 
@@ -35,7 +39,11 @@ public:
       !std::isfinite(config_.stable_yaw_filter_time_constant_s) ||
       config_.stable_yaw_filter_time_constant_s <= 0.0 ||
       !std::isfinite(config_.stable_yaw_rate_threshold_rad_s) ||
-      config_.stable_yaw_rate_threshold_rad_s <= 0.0) {
+      config_.stable_yaw_rate_threshold_rad_s <= 0.0 ||
+      !std::isfinite(config_.moving_yaw_filter_time_constant_s) ||
+      config_.moving_yaw_filter_time_constant_s <= 0.0 ||
+      !std::isfinite(config_.moving_yaw_innovation_limit_rad) ||
+      config_.moving_yaw_innovation_limit_rad <= 0.0) {
       throw std::invalid_argument("invalid target yaw guard configuration");
     }
   }
@@ -100,8 +108,14 @@ public:
       filtered_yaw_ = wrap(filtered_yaw_ + alpha * wrap(yaw - filtered_yaw_));
       filtered_yaw_rate_ += alpha * (v_yaw - filtered_yaw_rate_);
     } else {
-      filtered_yaw_ = wrap(yaw);
-      filtered_yaw_rate_ = v_yaw;
+      const double alpha =
+        had_previous_sample ? 1.0 - std::exp(-dt / config_.moving_yaw_filter_time_constant_s) : 1.0;
+      const double predicted_yaw = wrap(filtered_yaw_ + filtered_yaw_rate_ * dt);
+      const double innovation = std::max(
+        -config_.moving_yaw_innovation_limit_rad,
+        std::min(config_.moving_yaw_innovation_limit_rad, wrap(yaw - predicted_yaw)));
+      filtered_yaw_ = wrap(predicted_yaw + alpha * innovation);
+      filtered_yaw_rate_ += alpha * (v_yaw - filtered_yaw_rate_);
     }
     hold_yaw_ = filtered_yaw_;
     return {hold_yaw_, filtered_yaw_rate_, false};

@@ -26,7 +26,11 @@ TargetEstimator::TargetEstimator(TargetEstimatorConfig config) : config_(config)
     !std::isfinite(config_.rejected_velocity_decay) || config_.rejected_velocity_decay < 0.0 ||
     config_.rejected_velocity_decay >= 1.0 || !std::isfinite(config_.armor_switch_score_margin) ||
     config_.armor_switch_score_margin < 0.0 || config_.armor_switch_score_margin > 1.0 ||
-    config_.armor_switch_confirmations == 0 || config_.armor_switch_confirmations > 10) {
+    config_.armor_switch_confirmations == 0 || config_.armor_switch_confirmations > 10 ||
+    !std::isfinite(config_.ambiguous_yaw_correction_rad) ||
+    config_.ambiguous_yaw_correction_rad <= 0.0 || config_.ambiguous_yaw_correction_rad > M_PI ||
+    !std::isfinite(config_.ambiguous_yaw_rate_correction_rad_s) ||
+    config_.ambiguous_yaw_rate_correction_rad_s <= 0.0) {
     throw std::invalid_argument("invalid target estimator configuration");
   }
 }
@@ -144,7 +148,26 @@ void TargetEstimator::update(const WorldArmor & armor)
     const StateMatrix identity = StateMatrix::Identity();
     const StateMatrix correction = identity - K * H;
 
-    x_ += K * residual;
+    const StateVector state_before = x_;
+    MeasurementVector state_residual = residual;
+    if (armor.ambiguous) {
+      state_residual(3) = std::max(
+        -config_.ambiguous_yaw_correction_rad,
+        std::min(config_.ambiguous_yaw_correction_rad, state_residual(3)));
+    }
+    x_ = state_before + K * state_residual;
+    if (armor.ambiguous) {
+      const double yaw_delta = wrappedAngle(x_(6) - state_before(6));
+      const double yaw_correction = std::max(
+        -config_.ambiguous_yaw_correction_rad,
+        std::min(config_.ambiguous_yaw_correction_rad, yaw_delta));
+      x_(6) = wrappedAngle(state_before(6) + yaw_correction);
+      const double yaw_rate_delta = x_(7) - state_before(7);
+      const double yaw_rate_correction = std::max(
+        -config_.ambiguous_yaw_rate_correction_rad_s,
+        std::min(config_.ambiguous_yaw_rate_correction_rad_s, yaw_rate_delta));
+      x_(7) = state_before(7) + yaw_rate_correction;
+    }
     x_(6) = wrappedAngle(x_(6));
     P_ = correction * P_ * correction.transpose() + K * R * K.transpose();
     P_ = 0.5 * (P_ + P_.transpose());

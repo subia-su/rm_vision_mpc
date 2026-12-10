@@ -45,6 +45,8 @@
     aim.target_holdover_ms: 250
     aim.target_stable_yaw_filter_time_constant_s: 0.10
     aim.target_stable_yaw_rate_threshold_rad_s: 0.50
+    aim.target_moving_yaw_filter_time_constant_s: 0.03
+    aim.target_moving_yaw_innovation_limit_rad: 0.20
     aim.target_max_vertical_speed_mps: 0.35
     aim.target_height_hold_timeout_s: 1.0
     aim.target_height_filter_time_constant_s: 0.12
